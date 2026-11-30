@@ -2,7 +2,7 @@
 
 Натыўныя праграмы для [anibel.net](https://anibel.net): анімэ, мангі, кіно, гульняў і кніг. Агульнае ядро на Rust забяспечвае працу з GraphQL API сайта, а кожная праграма выкарыстоўвае ўласны інтэрфейс сваёй платформы.
 
-Праект актыўна распрацоўваецца. Windows і Android ужо маюць працоўныя праграмы; iOS і macOS пакуль не рэалізаваныя.
+Праект актыўна распрацоўваецца. Windows і Android ужо маюць працоўныя праграмы. Для Linux ёсць тэставая праграма на GTK 4 і libadwaita; iOS і macOS пакуль не рэалізаваныя.
 
 ## Магчымасці
 
@@ -39,6 +39,7 @@ Android мае інтэрфейсы для тэлефонаў, планшэта�
 | `crates/anibel-player/` | Атрыманне відэакрыніц і звестак пра дарожкі |
 | `apps/windows/` | Праграма для Windows на WinUI 3 і .NET 10 |
 | `apps/android/` | Праграма для Android на Kotlin і Jetpack Compose |
+| `apps/linux/` | Праграма для Linux на Rust, GTK 4 і libadwaita |
 | `scripts/` | Падрыхтоўка залежнасцей, зборка і ўпакоўка |
 | `tools/` | Сродкі праверкі інтэрфейсу, прайгравання і абнаўленняў |
 | `docs/` | Тэхнічная дакументацыя |
@@ -92,6 +93,19 @@ cd apps/android
 ```
 
 Gradle збірае агульнае ядро для ARM64 і x86_64. APK з'явіцца ў `apps/android/app/build/outputs/apk/debug/`. Іншыя каманды і абмежаванні тэстаў апісаныя ў [дакументацыі Android](apps/android/README.md).
+
+## Зборка для Linux
+
+Код знаходзіцца ў `apps/linux`. Патрэбныя Rust, GTK 4, libadwaita і libmpv у Linux. Можна выкарыстоўваць Arch у WSL 2 з WSLg: інтэрфейс будзе паказаны ў акне Windows.
+
+```sh
+sudo pacman -Syu --needed base-devel rustup gtk4 libadwaita mpv libsecret dbus openssl ffmpeg
+cargo run -p anibel-linux --features linux-ui
+```
+
+Для праверкі акна без запытаў да сервера выкарыстоўвайце `cargo run -p anibel-linux --features linux-ui -- --smoke`. Каманды зборкі, лакальныя тэсты і абмежаванні WSL апісаныя ў [дакументацыі Linux](apps/linux/README.md).
+
+Першы фармат пакета — Flatpak. Зборка і правілы выпуску ёсць у [apps/linux/RELEASING.md](apps/linux/RELEASING.md). Публічнага канала абнаўленняў пакуль няма. Плануецца Flathub; пасля публікацыі абнаўленні будуць даступныя праз Flatpak або цэнтр праграм.
 
 ## Праверкі
 

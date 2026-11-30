@@ -1,0 +1,106 @@
+name: linux
+
+on:
+  push:
+    branches: [main]
+    tags: ['linux-v*']
+    paths: ['apps/linux/**', 'crates/**', 'Cargo.*', 'rust-toolchain.toml', 'scripts/linux-*', '.github/workflows/linux.yml']
+  pull_request:
+    paths: ['apps/linux/**', 'crates/**', 'Cargo.*', 'rust-toolchain.toml', 'scripts/linux-*', '.github/workflows/linux.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libmpv-dev libdbus-1-dev libssl-dev ffmpeg pulseaudio xvfb dbus-x11
+      - uses: Swatinem/rust-cache@v2
+      - name: Format, lint and local tests
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets --features anibel-linux/linux-ui -- -D warnings
+          cargo test --workspace --features anibel-linux/linux-ui
+          python3 scripts/linux-flatpak-sources.py --check
+      - name: Local native playback fixtures
+        env:
+          ANIBEL_TEST_ARTIFACTS: ${{ github.workspace }}/artifacts
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          mkdir -p artifacts
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=anibel_test
+          xvfb-run -a dbus-run-session -- cargo test -p anibel-linux --features linux-ui --lib -- --ignored --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-native-checks
+          path: artifacts/*.png
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Flatpak tools and runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder xvfb dbus-x11 appstream desktop-file-utils
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//51 org.gnome.Sdk//51 org.freedesktop.Sdk.Extension.rust-stable//26.08
+      - name: Check release identity
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          python3 - <<'PY'
+          import os, tomllib
+          version = tomllib.load(open('apps/linux/Cargo.toml', 'rb'))['package']['version']
+          assert os.environ['GITHUB_REF_NAME'] == 'linux-v' + version, 'Tag and Linux version differ'
+          PY
+      - name: Build and inspect package
+        run: |
+          python3 scripts/linux-flatpak-sources.py --check
+          desktop-file-validate apps/linux/packaging/net.anibel.Anibel.desktop
+          appstreamcli validate --no-net apps/linux/packaging/net.anibel.Anibel.metainfo.xml
+          flatpak-builder --user --jobs=2 --state-dir=artifacts/flatpak-state --repo=artifacts/flatpak-repo artifacts/flatpak-build apps/linux/packaging/net.anibel.Anibel.json
+          flatpak build-bundle artifacts/flatpak-repo artifacts/Anibel-Linux-x86_64.flatpak net.anibel.Anibel
+          flatpak install --user -y artifacts/Anibel-Linux-x86_64.flatpak
+          xvfb-run -a dbus-run-session -- flatpak run --env=LIBGL_ALWAYS_SOFTWARE=1 net.anibel.Anibel --smoke
+          cd artifacts
+          sha256sum Anibel-Linux-x86_64.flatpak > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-flatpak
+          path: |
+            artifacts/Anibel-Linux-x86_64.flatpak
+            artifacts/SHA256SUMS
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/linux-v')
+    needs: [native, flatpak]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-flatpak
+          path: artifacts
+      - name: Create draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          Path('artifacts/release-notes.txt').write_text('Тэставая зборка Anibel.Net для Linux.\n\nУсталяванне і абнаўленні апісаныя ў apps/linux/RELEASING.md.\n\nПерад публікацыяй патрэбныя праверкі GNOME, KDE і прайгравання.\n', encoding='utf-8')
+          PY
+          gh release create "$GITHUB_REF_NAME" artifacts/Anibel-Linux-x86_64.flatpak artifacts/SHA256SUMS --verify-tag --draft --title "Anibel.Net Linux ${GITHUB_REF_NAME#linux-v}" --notes-file artifacts/release-notes.txt

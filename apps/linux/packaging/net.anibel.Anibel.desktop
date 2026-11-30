@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Anibel.Net
+Comment=Watch and read Belarusian media
+Comment[be]=Глядзіце і чытайце медыя па-беларуску
+Exec=anibel-linux
+Icon=net.anibel.Anibel
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Player;
+StartupNotify=true
+DBusActivatable=false

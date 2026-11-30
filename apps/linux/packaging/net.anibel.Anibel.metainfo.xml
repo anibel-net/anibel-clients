@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>net.anibel.Anibel</id>
+  <name>Anibel.Net</name>
+  <summary>Watch and read Belarusian media</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="net.anibel"><name>Anibel.Net</name></developer>
+  <description>
+    <p>Browse the Anibel.Net catalog, watch videos and read manga in a native Linux application.</p>
+    <p>Save media for offline use. Sign in to use personal lists and ratings.</p>
+  </description>
+  <launchable type="desktop-id">net.anibel.Anibel.desktop</launchable>
+  <url type="homepage">https://anibel.net</url>
+  <url type="bugtracker">https://github.com/anibel-net/anibel-clients/issues</url>
+  <supports><control>pointing</control><control>keyboard</control></supports>
+</component>

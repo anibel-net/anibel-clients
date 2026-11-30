@@ -1,0 +1,9 @@
+<schemalist>
+  <schema id="net.anibel.Anibel" path="/net/anibel/Anibel/">
+    <key name="language" type="s"><choices><choice value="system"/><choice value="be"/><choice value="en"/></choices><default>'system'</default><summary>Interface language</summary></key>
+    <key name="appearance" type="s"><choices><choice value="system"/><choice value="light"/><choice value="dark"/></choices><default>'system'</default><summary>Interface appearance</summary></key>
+    <key name="reader-mode" type="s"><choices><choice value="continuous"/><choice value="single"/></choices><default>'continuous'</default><summary>Reading mode</summary></key>
+    <key name="reader-zoom" type="i"><range min="50" max="200"/><default>100</default><summary>Reader width in percent</summary></key>
+    <key name="reader-position" type="(su)"><default>('', 0)</default><summary>Last visible chapter and page</summary></key>
+  </schema>
+</schemalist>
