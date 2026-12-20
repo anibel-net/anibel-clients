@@ -24,3 +24,13 @@ internal suspend fun CoreClient.reportPlayback(session: Long, sequence: Long, ev
         "event" to event.wire, "position" to position, "duration" to duration))
     return if (result.isNull("seekTo")) null else result.getDouble("seekTo")
 }
+
+// Downloads opened on their own have no series to advance through.
+internal suspend fun CoreClient.nextEpisode(args: JSONObject): JSONObject? {
+    val media = args.text("mediaId") ?: return null
+    val after = args.text("episodeId") ?: return null
+    val episode = call(CoreCommand.ContinueEpisode, json("mediaId" to media, "afterEpisodeId" to after))
+        .optJSONObject("episode") ?: return null
+    return json("mediaId" to media, "mediaType" to args.text("mediaType"), "episodeId" to episode.getString("id"),
+        "episodeType" to episode.getString("type"), "url" to episode.getString("url"))
+}

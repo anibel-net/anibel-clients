@@ -12,66 +12,90 @@ using Windows.Media.Playback;
 
 namespace Anibel.App.Playback;
 
-/// <summary>Five Direct2D passes. The player, intermediate surfaces and XAML output share one device.</summary>
+internal enum UpscaleMode { Off, Anime4K, Detail, Sharp, Four }
+
+/// <summary>The core assigns texture slots. The player and Win2D share one device.</summary>
 internal sealed partial class Anime4K : IDisposable
 {
-    private sealed record Plan(uint MaxWidth, uint MaxHeight, string[] Passes);
+    private sealed record Surface(uint Scale, bool Color);
+    private sealed record Pass(int[] Inputs, int Target, string Shader);
+    private sealed record Plan(uint MaxWidth, uint MaxHeight, uint Scale, Surface[] Surfaces, Pass[] Passes);
+    private sealed record Stage(PixelShaderEffect Effect, int[] Inputs, int Target);
 
     private readonly CanvasDevice _device = CanvasDevice.GetSharedDevice();
-    private readonly PixelShaderEffect[] _passes = new PixelShaderEffect[5];
+    private readonly Stage[] _stages;
+    private readonly Surface[] _surfaces;
     private readonly uint _maxWidth, _maxHeight;
-    private readonly ScaleEffect _residual = Scale(CanvasImageInterpolation.NearestNeighbor);
-    private readonly ScaleEffect _base = Scale(CanvasImageInterpolation.Linear);
-    private readonly CanvasRenderTarget?[] _scratch = new CanvasRenderTarget?[2];
+    private readonly List<ScaleEffect> _scalers = [];
+    private readonly CanvasRenderTarget?[] _scratch;
     private CanvasRenderTarget? _input;
     private CanvasImageSource? _output;
+    internal UpscaleMode Mode { get; }
+    internal uint Scale { get; }
 
-    internal static async Task<Anime4K> LoadAsync(ICoreClient core, CancellationToken ct)
+    internal static string Key(UpscaleMode mode) => mode switch
     {
-        var plan = await core.CallAsync<Plan>(CoreCommand.VideoUpscale, new { renderer = "direct2d" }, ct);
-        if (plan.Passes.Length != 5) throw new InvalidDataException();
+        UpscaleMode.Anime4K => "anime4k",
+        UpscaleMode.Detail => "detail",
+        UpscaleMode.Sharp => "sharp",
+        UpscaleMode.Four => "4x",
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
+    };
+
+    internal static async Task<Anime4K> LoadAsync(ICoreClient core, UpscaleMode mode, CancellationToken ct)
+    {
+        var plan = await core.CallAsync<Plan>(CoreCommand.VideoUpscale, new { renderer = "direct2d", mode = Key(mode) }, ct);
+        if (plan.Scale is not (2 or 4) || plan.Passes.Length == 0 || plan.Passes[^1].Target != 0)
+            throw new InvalidDataException();
         var programs = await Task.Run(() => plan.Passes.Select(pass =>
         {
             ct.ThrowIfCancellationRequested();
-            return Compile(pass);
+            return Compile(pass.Shader);
         }).ToArray(), ct);
         ct.ThrowIfCancellationRequested();
-        return new Anime4K(plan, programs);
+        return new Anime4K(mode, plan, programs);
     }
 
-    private Anime4K(Plan plan, byte[][] programs)
+    private Anime4K(UpscaleMode mode, Plan plan, byte[][] programs)
     {
+        Mode = mode;
+        Scale = plan.Scale;
         _maxWidth = plan.MaxWidth;
         _maxHeight = plan.MaxHeight;
+        _surfaces = plan.Surfaces;
+        _scratch = new CanvasRenderTarget?[_surfaces.Length];
+        _stages = new Stage[programs.Length];
         try
         {
             for (int i = 0; i < programs.Length; i++)
             {
-                var effect = _passes[i] = new PixelShaderEffect(programs[i]);
-                if (i == programs.Length - 1)
+                var pass = plan.Passes[i];
+                var effect = new PixelShaderEffect(programs[i]);
+                _stages[i] = new Stage(effect, pass.Inputs, pass.Target);
+                effect.BufferPrecision = CanvasBufferPrecision.Precision16Float;
+                // Convolutions read one texel either side. At double size
+                // the cubic sampler reaches two source texels (four pixels).
+                effect.MaxSamplerOffset = Expands(_stages[i]) ? 4 : 1;
+                effect.Source1Mapping = SamplerCoordinateMapping.Offset;
+                effect.Source1BorderMode = EffectBorderMode.Hard;
+                effect.Source1Interpolation = CanvasImageInterpolation.NearestNeighbor;
+                if (pass.Inputs.Length > 1)
                 {
-                    effect.Source1 = _residual;
-                    effect.Source2 = _base;
-                    effect.Source1Mapping = effect.Source2Mapping = SamplerCoordinateMapping.OneToOne;
-                }
-                else
-                {
-                    effect.Source1Mapping = SamplerCoordinateMapping.Offset;
-                    effect.MaxSamplerOffset = 1;
-                    effect.Source1BorderMode = EffectBorderMode.Hard;
-                    effect.Source1Interpolation = CanvasImageInterpolation.NearestNeighbor;
-                    effect.BufferPrecision = CanvasBufferPrecision.Precision16Float;
+                    effect.Source2Mapping = SamplerCoordinateMapping.Offset;
+                    effect.Source2BorderMode = EffectBorderMode.Hard;
+                    effect.Source2Interpolation = CanvasImageInterpolation.NearestNeighbor;
                 }
             }
         }
         catch { Dispose(); throw; }
     }
 
-    private static ScaleEffect Scale(CanvasImageInterpolation interpolation) => new()
+    private bool Expands(Stage stage)
     {
-        Scale = new Vector2(2), InterpolationMode = interpolation,
-        BorderMode = EffectBorderMode.Hard, BufferPrecision = CanvasBufferPrecision.Precision16Float
-    };
+        uint input = stage.Inputs[0] == 0 ? 1 : _surfaces[stage.Inputs[0] - 1].Scale;
+        uint output = stage.Target == 0 ? Scale : _surfaces[stage.Target - 1].Scale;
+        return output > input;
+    }
 
     internal CanvasRenderTarget Prepare(uint width, uint height)
     {
@@ -80,14 +104,44 @@ internal sealed partial class Anime4K : IDisposable
         if (_input?.SizeInPixels.Width == width && _input.SizeInPixels.Height == height) return _input;
         ReleaseFrames();
         for (int i = 0; i < _scratch.Length; i++)
-            _scratch[i] = new CanvasRenderTarget(_device, width, height, 96,
-                DirectXPixelFormat.R16G16B16A16Float, CanvasAlphaMode.Premultiplied);
+        {
+            var slot = _surfaces[i];
+            _scratch[i] = new CanvasRenderTarget(_device, checked(width * slot.Scale), checked(height * slot.Scale), 96,
+                slot.Color ? DirectXPixelFormat.B8G8R8A8UIntNormalized : DirectXPixelFormat.R16G16B16A16Float,
+                slot.Color ? CanvasAlphaMode.Ignore : CanvasAlphaMode.Premultiplied);
+        }
         _input = new CanvasRenderTarget(_device, width, height, 96,
             DirectXPixelFormat.B8G8R8A8UIntNormalized, CanvasAlphaMode.Ignore);
-        _base.Source = _input;
-        _residual.Source = _scratch[1];
-        for (int i = 0; i < _passes.Length - 1; i++)
-            _passes[i].Source1 = i == 0 ? _input : _scratch[(i - 1) % 2];
+        foreach (var stage in _stages)
+        {
+            var effect = stage.Effect;
+            for (int i = 0; i < stage.Inputs.Length; i++)
+            {
+                int id = stage.Inputs[i];
+                ICanvasImage source = id == 0 ? _input : _scratch[id - 1]!;
+                if (Expands(stage))
+                {
+                    var scaled = new ScaleEffect
+                    {
+                        Source = source, Scale = new Vector2(2), InterpolationMode = CanvasImageInterpolation.NearestNeighbor,
+                        BorderMode = EffectBorderMode.Hard, BufferPrecision = CanvasBufferPrecision.Precision16Float
+                    };
+                    _scalers.Add(scaled);
+                    source = scaled;
+                }
+                switch (i)
+                {
+                    case 0: effect.Source1 = source; break;
+                    case 1: effect.Source2 = source; break;
+                    case 2: effect.Source3 = source; effect.Source3Mapping = SamplerCoordinateMapping.OneToOne; break;
+                    case 3: effect.Source4 = source; effect.Source4Mapping = SamplerCoordinateMapping.OneToOne; break;
+                    case 4: effect.Source5 = source; effect.Source5Mapping = SamplerCoordinateMapping.OneToOne; break;
+                    case 5: effect.Source6 = source; effect.Source6Mapping = SamplerCoordinateMapping.OneToOne; break;
+                    case 6: effect.Source7 = source; effect.Source7Mapping = SamplerCoordinateMapping.OneToOne; break;
+                    default: throw new InvalidDataException();
+                }
+            }
+        }
         return _input;
     }
 
@@ -96,7 +150,7 @@ internal sealed partial class Anime4K : IDisposable
         var session = player.PlaybackSession;
         var input = Prepare(session.NaturalVideoWidth, session.NaturalVideoHeight);
         player.CopyFrameToVideoSurface(input);
-        _output ??= new CanvasImageSource(_device, input.SizeInPixels.Width * 2, input.SizeInPixels.Height * 2, 96);
+        _output ??= new CanvasImageSource(_device, checked(input.SizeInPixels.Width * Scale), checked(input.SizeInPixels.Height * Scale), 96);
         using var target = _output.CreateDrawingSession(Microsoft.UI.Colors.Black);
         Draw(target);
         return _output;
@@ -104,23 +158,28 @@ internal sealed partial class Anime4K : IDisposable
 
     internal void Draw(CanvasDrawingSession target)
     {
-        // Copy preserves signed convolution data even when its fourth channel
-        // is negative. Only the final pass writes ordinary opaque colors.
-        var size = _input!.Size;
-        var bounds = new Rect(0, 0, size.Width, size.Height);
-        for (int i = 0; i < _passes.Length - 1; i++)
+        // Copy preserves signed features even when alpha is negative.
+        foreach (var stage in _stages)
         {
-            using var pass = _scratch[i % 2]!.CreateDrawingSession();
-            pass.Blend = CanvasBlend.Copy;
-            pass.DrawImage(_passes[i], 0, 0, bounds);
+            if (stage.Target == 0)
+            {
+                var size = _input!.Size;
+                target.Blend = CanvasBlend.Copy;
+                target.DrawImage(stage.Effect, 0, 0, new Rect(0, 0, size.Width * Scale, size.Height * Scale));
+                continue;
+            }
+            var output = _scratch[stage.Target - 1]!;
+            using var drawing = output.CreateDrawingSession();
+            drawing.Blend = CanvasBlend.Copy;
+            drawing.DrawImage(stage.Effect, 0, 0, new Rect(0, 0, output.Size.Width, output.Size.Height));
         }
-        target.Blend = CanvasBlend.Copy;
-        target.DrawImage(_passes[^1], 0, 0, new Rect(0, 0, size.Width * 2, size.Height * 2));
     }
 
     private void ReleaseFrames()
     {
         _output = null;
+        foreach (var scaler in _scalers) scaler.Dispose();
+        _scalers.Clear();
         _input?.Dispose();
         _input = null;
         foreach (var scratch in _scratch) scratch?.Dispose();
@@ -129,9 +188,7 @@ internal sealed partial class Anime4K : IDisposable
 
     public void Dispose()
     {
-        foreach (var effect in _passes) effect?.Dispose();
-        _residual.Dispose();
-        _base.Dispose();
+        foreach (var stage in _stages) stage?.Effect.Dispose();
         ReleaseFrames();
     }
 

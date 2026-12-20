@@ -42,9 +42,10 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
     }
     val composition = rememberCompositionContext()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val session = remember(core, isTv) { AndroidPlaybackSession(core, context.applicationContext, isTv) }
+    var request by remember(args.toString()) { mutableStateOf(args) }
+    val session = remember(core, isTv, args.toString()) { AndroidPlaybackSession(core, context.applicationContext, isTv) }
     val scope = rememberCoroutineScope()
-    val toggleUpscale: () -> Unit = { scope.launch { session.toggleUpscale() } }
+    val selectUpscale: (UpscaleMode) -> Unit = { mode -> scope.launch { session.selectUpscale(mode) } }
     var revision by remember { mutableIntStateOf(0) }
     val assHandler = session.assHandler
     val player = session.player
@@ -52,7 +53,10 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
     val external = session.external
     val playbackState = session.playbackState
     val rendered = session.rendered
-    LaunchedEffect(session, args.toString(), revision) { session.run(args) }
+    LaunchedEffect(session, request, revision) {
+        // run closes the old decoder, subtitles and core session before returning.
+        session.run(request)?.let { request = it }
+    }
     DisposableEffect(lifecycle, player) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) player?.pause() }
         lifecycle.addObserver(observer)
@@ -69,7 +73,18 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
             }) }
         } else if (external != null) EmbeddedVideo(external!!, Modifier.fillMaxSize()) { session.error = it }
         else if (player == null) LoadingSpinner(Modifier.align(androidx.compose.ui.Alignment.Center))
-        else player?.let { engine ->
+        else key(player) {
+            val engine = player
+            var showModes by remember { mutableStateOf(false) }
+            if (showModes) DisposableEffect(engine) {
+                val modes = UpscaleMode.entries
+                val dialog = android.app.AlertDialog.Builder(context).setTitle(ui(R.string.player_upscale))
+                    .setSingleChoiceItems(modes.map { ui(it.label) }.toTypedArray(), session.upscale.mode.ordinal) { _, index ->
+                        showModes = false
+                        selectUpscale(modes[index])
+                    }.setOnDismissListener { showModes = false }.show()
+                onDispose { dialog.dismiss() }
+            }
             AndroidView(factory = { viewContext ->
                 (if (isTv) PlayerView(viewContext) else android.view.LayoutInflater.from(viewContext)
                     .inflate(R.layout.phone_player, null) as PlayerView).apply {
@@ -90,10 +105,11 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
                         val size = (48 * resources.displayMetrics.density).toInt()
                         controls.addView(back, 0, android.view.ViewGroup.LayoutParams(size, size))
                     }
-                    controls.addView(android.widget.CheckBox(context).apply {
+                    controls.addView(android.widget.Button(viewContext, null, android.R.attr.borderlessButtonStyle).apply {
                         id = R.id.player_upscale
+                        setAllCaps(false)
                         setTextColor(android.graphics.Color.WHITE)
-                        setOnClickListener { toggleUpscale() }
+                        setOnClickListener { showModes = true }
                     }, 0)
                 }
                 if (!isTv) {
@@ -111,7 +127,7 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
                                 it.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
                             }?.let { PhonePictureInPicture(it, playerView, engine) }
                             SystemTheme {
-                                MaterialPlayerControls(engine, session.upscale, toggleUpscale, fillScreen = fillScreen, onToggleFill = {
+                                MaterialPlayerControls(engine, session.upscale, selectUpscale, fillScreen = fillScreen, onToggleFill = {
                                     (playerView as PhonePlayerView).setVideoFill(!fillScreen)
                                 }, onPip = pip, onBack = { onBack?.invoke() },
                                     hide = { playerView.hideController() },
@@ -123,10 +139,9 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
                 this.player = engine; keepScreenOn = true; setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS); setShowSubtitleButton(true); requestFocus()
             } }, update = {
                 it.player = engine
-                if (isTv) it.findViewById<android.widget.CheckBox>(R.id.player_upscale)?.apply {
+                if (isTv) it.findViewById<android.widget.Button>(R.id.player_upscale)?.apply {
                     text = ui(session.upscale.label)
-                    isChecked = session.upscale == AndroidPlaybackSession.Upscale.On
-                    isEnabled = session.upscale.canToggle
+                    isEnabled = session.upscale.canSelect
                 }
             },
                 modifier = Modifier.fillMaxSize().testTag(if (playbackState == Player.STATE_READY && rendered) "player_ready" else "player_loading"),

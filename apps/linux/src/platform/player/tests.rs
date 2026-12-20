@@ -164,7 +164,7 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
         });
     }
     let subtitle = "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,DejaVu Sans,24,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:01:00.00,Default,,0,0,0,,Anibel fixture\n";
-    server.mock(|when,then| {when.method(POST).path("/video");then.json_body(json!({"videoId":"11111111-1111-1111-1111-111111111111","hls":server.url("/unused.mp4"),"subtitles":[{"path":server.url("/dialogue.ass"),"fonts":["Fixture Sans"]},{"path":server.url("/captions.srt"),"fonts":[]}]}));});
+    server.mock(|when,then| {when.method(POST).path("/video");then.json_body(json!({"videoId":"11111111-1111-1111-1111-111111111111","hls":server.url("/next.mp4"),"subtitles":[{"path":server.url("/dialogue.ass"),"fonts":["Fixture Sans"]},{"path":server.url("/captions.srt"),"fonts":[]}]}));});
     server.mock(|when, then| {
         when.path("/dialogue.ass");
         then.body(subtitle);
@@ -172,6 +172,22 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
     server.mock(|when, then| {
         when.path("/captions.srt");
         then.body("1\n00:00:00,000 --> 00:01:00,000\nAnibel SRT fixture\n");
+    });
+    server.mock(|when, then| {
+        when.path("/next.mp4");
+        then.header("Content-Type", "video/mp4")
+            .body(std::fs::read(&video).unwrap());
+    });
+    server.mock(|when, then| {
+        when.method(POST)
+            .path("/graphql")
+            .body_contains("EpisodesQuery");
+        let url = "https://video.anibel.net/watch/11111111-1111-1111-1111-111111111111";
+        then.json_body(json!({"data":{"episodes":{"docs":[
+            {"id":"fixture","episode":1,"type":"sub","resource":2,"url":url},
+            {"id":"other","episode":2,"type":"dub","resource":2,"url":url},
+            {"id":"next","episode":2,"type":"sub","resource":2,"url":url}
+        ],"totalDocs":3,"limit":100,"offset":0}}}));
     });
     let font_mock = server.mock(|when, then| {
         when.method(POST).path("/fonts-by-names");
@@ -373,7 +389,8 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
             open["intent"]["videoSrc"]=json!(source.to_str().unwrap());
             if run==0 { open["intent"]["videoSrc"]=json!(server.url("/slow-video.mp4")); }
             open["intent"]["audioSrc"]=if run==2||run==5{Value::Null}else{json!(audio.to_str().unwrap())};
-            let player=Player::new(&app,open,"Local playback fixture").unwrap();
+            let series = (run == 1).then_some(("fixture-title", "fixture"));
+            let player=Player::new(&app,open,"Local playback fixture",series).unwrap();
             *app.player.borrow_mut()=crate::app::PlayerState::Active(player.clone());
             let paintable=gtk::WidgetPaintable::new(Some(&player.area));
             if run==0 {
@@ -462,10 +479,21 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
                 player.set_paused(false);
             }
             if run==1 && let Some(path)=std::env::var_os("ANIBEL_TEST_ARTIFACTS"){save_window(&app,"playback.png",&path).await;}
+            if run == 1 {
+                let session = player.open.borrow()["sessionId"].clone();
+                let page = app.navigation.visible_page();
+                player.seek_to(59.0);
+                wait_for(|| player.open.borrow()["sessionId"] != session
+                    && player.phase.get() == Phase::Active && player.position() > 0.1 && player.position() < 5.0).await;
+                assert_eq!(app.navigation.visible_page(), page);
+                assert_eq!(player.series.as_ref().unwrap().1.borrow().as_str(), "next");
+                player.seek_to(59.0);
+                wait_for(|| player.phase.get() == Phase::Ended && player.reporter.borrow().is_none()).await;
+            }
             player.close().await;
             assert_eq!(player.phase.get(),Phase::Closed);
         }
-        font_mock.assert_hits(sources.len());
+        font_mock.assert_hits(sources.len()+1);
         gtk::Settings::default().unwrap().set_gtk_enable_animations(true);
         app.navigation.pop_to_tag("home");
         title_card(&app.window,"Fixture manga").unwrap().emit_clicked();
@@ -513,31 +541,42 @@ async fn verify_upscale(app: &App, player: &Rc<Player>) {
     wait_for(|| player.property::<bool>("pause") == Some(true)).await;
     let position = player.position();
     assert!(player.filter.borrow().is_none());
-    assert!(!player.upscale.is_active());
+    assert_eq!(player.upscale.selected(), 0);
     assert!(player.upscale.parent().is_some());
-    player.upscale.set_active(true);
-    wait_for(|| player.upscale.is_sensitive() || !player.upscale.is_active()).await;
-    assert!(
-        player.upscale.is_active(),
-        "Anime4K init failed: {:?}",
-        player.enhanced.error()
-    );
+    for (index, mode) in ["anime4k", "detail", "sharp", "4x"].iter().enumerate() {
+        let selected = index as u32 + 1;
+        player.upscale.set_selected(selected);
+        wait_for(|| player.upscale.is_sensitive() || player.upscale.selected() == 0).await;
+        assert_eq!(
+            player.upscale.selected(),
+            selected,
+            "Anime4K {mode} init failed: {:?}",
+            player.enhanced.error()
+        );
+        // GtkGLArea cannot attach a drawable until the first layout.
+        wait_for(|| {
+            player.enhanced.is_mapped()
+                && player.enhanced.width() > 0
+                && player.enhanced.height() > 0
+        })
+        .await;
+        player
+            .filter
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .verify_pixels(&player.enhanced, mode);
+    }
     let paintable = gtk::WidgetPaintable::new(Some(&player.enhanced));
     wait_for(|| {
         frame_counts(app, &player.enhanced, &paintable)
             .is_some_and(|(blue, white)| blue > 1000 && white > 20)
     })
     .await;
-    player
-        .filter
-        .borrow_mut()
-        .as_mut()
-        .unwrap()
-        .verify_pixels(&player.enhanced);
     if let Some(path) = std::env::var_os("ANIBEL_TEST_ARTIFACTS") {
         save_window(app, "upscale.png", &path).await;
     }
-    player.upscale.set_active(false);
+    player.upscale.set_selected(0);
     assert!(player.filter.borrow().is_none() && !player.enhanced.is_visible());
     assert_eq!(player.property::<bool>("pause"), Some(true));
     assert!((player.position() - position).abs() < 0.2);

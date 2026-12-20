@@ -498,7 +498,13 @@ impl App {
                         *app.player.borrow_mut() = PlayerState::Idle;
                         return;
                     }
-                    match player::Player::new(&app, open, &app.language.title(&title["title"])) {
+                    let series = title["mediaId"].as_str().zip(episode["id"].as_str());
+                    match player::Player::new(
+                        &app,
+                        open,
+                        &app.language.title(&title["title"]),
+                        series,
+                    ) {
                         Ok(player) => {
                             *app.player.borrow_mut() = PlayerState::Active(player);
                         }

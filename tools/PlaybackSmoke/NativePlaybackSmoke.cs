@@ -118,22 +118,27 @@ internal sealed partial class NativePlaybackSmoke(Application application, strin
     private static async Task CheckFilterAsync(ICoreClient core)
     {
         using var file = typeof(NativePlaybackSmoke).Assembly.GetManifestResourceStream("anime4k.json")!;
-        var pixels = JsonSerializer.Deserialize<Dictionary<string, int[][]>>(file)!;
-        using var filter = await Anime4K.LoadAsync(core, CancellationToken.None);
-        var input = filter.Prepare(3, 2);
-        input.SetPixelBytes(pixels["input"].SelectMany(p => new byte[] { (byte)p[2], (byte)p[1], (byte)p[0], 255 }).ToArray());
-        using var target = new Microsoft.Graphics.Canvas.CanvasRenderTarget(input.Device, 6, 4, 96);
-        using (var drawing = target.CreateDrawingSession()) filter.Draw(drawing);
-        var result = target.GetPixelBytes();
-        var expected = pixels["expected"];
-        Check(result.Length == expected.Length * 4 && expected.Length == 24, "Anime4K output dimensions");
-        for (int i = 0; i < expected.Length; i++)
+        using var pixels = JsonDocument.Parse(file);
+        var source = pixels.RootElement.GetProperty("input").Deserialize<int[][]>()!;
+        foreach (var mode in Enum.GetValues<UpscaleMode>().Where(m => m != UpscaleMode.Off))
         {
-            Check(result[i * 4 + 3] == 255, $"Anime4K alpha {i}");
-            for (int c = 0; c < 3; c++)
+            using var filter = await Anime4K.LoadAsync(core, mode, CancellationToken.None);
+            var input = filter.Prepare(3, 2);
+            input.SetPixelBytes(source.SelectMany(p => new byte[] { (byte)p[2], (byte)p[1], (byte)p[0], 255 }).ToArray());
+            var scale = mode == UpscaleMode.Four ? 4 : 2;
+            using var target = new Microsoft.Graphics.Canvas.CanvasRenderTarget(input.Device, 3 * scale, 2 * scale, 96);
+            using (var drawing = target.CreateDrawingSession()) filter.Draw(drawing);
+            var result = target.GetPixelBytes();
+            var expected = pixels.RootElement.GetProperty("modes").GetProperty(Anime4K.Key(mode)).Deserialize<int[][]>()!;
+            Check(filter.Scale == scale && result.Length == expected.Length * 4 && expected.Length == 6 * scale * scale, "Anime4K output dimensions");
+            for (int i = 0; i < expected.Length; i++)
             {
-                var sample = result[i * 4 + 2 - c];
-                Check(Math.Abs(sample - expected[i][c]) <= 2, $"Anime4K pixel {i}, channel {c}: {sample} vs {expected[i][c]}");
+                Check(result[i * 4 + 3] == 255, $"Anime4K {mode} alpha {i}");
+                for (int c = 0; c < 3; c++)
+                {
+                    var sample = result[i * 4 + 2 - c];
+                    Check(Math.Abs(sample - expected[i][c]) <= 2, $"Anime4K {mode} pixel {i}, channel {c}: {sample} vs {expected[i][c]}");
+                }
             }
         }
     }
@@ -251,11 +256,11 @@ internal sealed partial class NativePlaybackSmoke(Application application, strin
                 {
                     Check(!engine.IsUpscaled && enhanced.Source is null, "Anime4K must start off");
                     var beforeEnhancement = engine.Position;
-                    await engine.SetUpscaleAsync(true);
+                    await engine.SetUpscaleAsync(UpscaleMode.Anime4K);
                     await WaitUntilAsync(() => enhanced.Source is not null || !engine.IsUpscaled, "No enhanced frame", 40);
                     Check(engine.IsUpscaled && enhanced.Source is not null, "Anime4K failed during native playback");
                     Check(video.MediaPlayer.IsVideoFrameServerEnabled && engine.Position >= beforeEnhancement, "Enhancement changed the clock");
-                    await engine.SetUpscaleAsync(false);
+                    await engine.SetUpscaleAsync(UpscaleMode.Off);
                     Check(!engine.IsUpscaled && enhanced.Source is null && !video.MediaPlayer.IsVideoFrameServerEnabled, "Failed to restore video");
                     var restored = engine.Position;
                     await WaitUntilAsync(() => engine.Position > restored + .1, "Normal playback did not resume");

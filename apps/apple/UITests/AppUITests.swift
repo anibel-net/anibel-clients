@@ -499,15 +499,16 @@ import XCTest
         remote.press(.menu)
         XCTAssertTrue(low.waitForNonExistence(timeout: 5))
         remote.press(.right)
-        assertFocused(player.cells["Anime4K 2×"])
+        assertFocused(player.cells["Anime4K"])
         remote.press(.select)
-        let enable = app.cells["Уключыць"].firstMatch
+        let enable = app.cells["Anime4K 2×"].firstMatch
         XCTAssertTrue(enable.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.cells["Anime4K 4×"].firstMatch.exists)
         remote.press(.down)
         remote.press(.select)
         XCTAssertTrue(enable.waitForNonExistence(timeout: 5))
         remote.press(.select)
-        let active = app.cells.matching(NSPredicate(format: "label ENDSWITH 'Уключыць' AND hasFocus == YES")).firstMatch
+        let active = app.cells.matching(NSPredicate(format: "label ENDSWITH 'Anime4K 2×' AND hasFocus == YES")).firstMatch
         XCTAssertTrue(active.waitForExistence(timeout: 5))
         capture("TV Anime4K")
         remote.press(.menu)
@@ -543,7 +544,8 @@ import XCTest
             let airPlay = app.buttons["AirPlay"]
             XCTAssertTrue(airPlay.isEnabled)
             let controls = [close, volume, airPlay, pause, timeline, app.buttons["player-subtitles"],
-                            app.buttons["player-quality"], app.buttons["Хуткасць"], app.buttons["Інфармацыя"]]
+                            app.buttons["player-quality"], app.buttons["Хуткасць"]]
+            XCTAssertFalse(app.buttons["Інфармацыя"].exists)
             for control in controls {
                 XCTAssertTrue(control.isHittable)
                 XCTAssertTrue(bounds.contains(control.frame))
@@ -571,13 +573,17 @@ import XCTest
         quality.tap()
         XCTAssertTrue(limit.waitForExistence(timeout: 5))
         capture("Player selected quality")
-        let enhance = app.buttons["Anime4K 2×"].firstMatch
+        app.buttons["Anime4K"].firstMatch.tap()
+        let enhance = app.buttons["Anime4K 4×"].firstMatch
         XCTAssertTrue(enhance.waitForExistence(timeout: 4))
+        for label in ["Выключана", "Anime4K 2×", "2× · Дэталі", "2× · Рэзкасць", "Anime4K 4×"] {
+            XCTAssertTrue(app.buttons[label].firstMatch.isHittable, label)
+        }
+        capture("Player Anime4K")
         enhance.tap()
-        XCTAssertTrue(limit.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(enhance.waitForNonExistence(timeout: 5))
         quality.tap()
         XCTAssertTrue(limit.waitForExistence(timeout: 5))
-        capture("Player Anime4K")
         app.buttons["Аўтаматычна"].firstMatch.tap()
         XCTAssertTrue(limit.waitForNonExistence(timeout: 5))
         app.buttons["Закрыць"].tap()

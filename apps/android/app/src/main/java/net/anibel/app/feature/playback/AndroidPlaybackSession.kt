@@ -35,12 +35,14 @@ internal class AndroidPlaybackSession(
         private set
     var rendered by mutableStateOf(false)
         private set
-    enum class Upscale(val label: Int) {
-        Direct(R.string.player_upscale), Loading(R.string.player_upscale_loading),
-        On(R.string.player_upscale), Off(R.string.player_upscale),
-        Unavailable(R.string.player_upscale_unavailable);
+    sealed class Upscale(val label: Int, val mode: UpscaleMode = UpscaleMode.Off) {
+        data object Direct : Upscale(R.string.player_upscale)
+        data object Loading : Upscale(R.string.player_upscale_loading)
+        class On(mode: UpscaleMode) : Upscale(mode.label, mode)
+        data object Off : Upscale(R.string.player_upscale)
+        data object Unavailable : Upscale(R.string.player_upscale_unavailable)
 
-        val canToggle get() = this == Direct || this == Off || this == On
+        val canSelect get() = this != Loading && this != Unavailable
     }
 
     var upscale by mutableStateOf(Upscale.Direct)
@@ -49,10 +51,10 @@ internal class AndroidPlaybackSession(
 
     // Only the first enable needs to prepare Media3's video effects pipeline.
     // stop() keeps the item, position, playWhenReady and track overrides.
-    suspend fun toggleUpscale() {
+    suspend fun selectUpscale(mode: UpscaleMode) {
         val engine = player ?: return
-        if (!upscale.canToggle) return
-        if (upscale == Upscale.On) {
+        if (!upscale.canSelect || mode == upscale.mode) return
+        if (mode == UpscaleMode.Off) {
             removeEffect(engine, Upscale.Off)
             return
         }
@@ -60,10 +62,10 @@ internal class AndroidPlaybackSession(
         upscale = Upscale.Loading
         try {
             val main = android.os.Handler(engine.applicationLooper)
-            val effect = Anime4K.load(core) { source, available ->
+            val effect = Anime4K.load(core, mode) { source, available ->
                 main.post {
                     if (engine === player && source === filter) {
-                        if (available) upscale = Upscale.On
+                        if (available) upscale = Upscale.On(source.mode)
                         else removeEffect(engine, Upscale.Unavailable)
                     }
                 }
@@ -72,7 +74,8 @@ internal class AndroidPlaybackSession(
             val format = engine.videoFormat
             if (format == null || !effect.accepts(format.width, format.height) || format.drmInitData != null ||
                 ColorInfo.isTransferHdr(format.colorInfo)) {
-                upscale = Upscale.Unavailable
+                if (filter != null) removeEffect(engine, Upscale.Unavailable)
+                else upscale = Upscale.Unavailable
                 return
             }
             filter = effect
@@ -86,8 +89,8 @@ internal class AndroidPlaybackSession(
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
             if (engine === player) {
-                filter = null
-                upscale = Upscale.Unavailable
+                if (filter != null) removeEffect(engine, Upscale.Unavailable)
+                else upscale = Upscale.Unavailable
                 if (engine.playbackState == Player.STATE_IDLE) engine.prepare()
             }
         }
@@ -101,7 +104,8 @@ internal class AndroidPlaybackSession(
             engine.setVideoEffects(VideoFrameProcessor.REDRAW)
     }
 
-    suspend fun run(args: JSONObject) = withContext(Dispatchers.Main.immediate) {
+    suspend fun run(args: JSONObject): JSONObject? {
+        val initialMode = upscale.mode
         external = null
         upscale = Upscale.Direct
         playbackState = Player.STATE_IDLE
@@ -201,14 +205,20 @@ internal class AndroidPlaybackSession(
                             if (type == C.TRACK_TYPE_TEXT) parameters.setTrackTypeDisabled(type, index !in tracks.indices)
                         }
                         engine.trackSelectionParameters = parameters.build()
+                        if (initialMode != UpscaleMode.Off) selectUpscale(initialMode)
                     }
-                    if (event == PlaybackEvent.Ended) ended = true
+                    if (event == PlaybackEvent.Ended) {
+                        ended = true
+                        val next = core.nextEpisode(args)
+                        currentCoroutineContext().ensureActive()
+                        if (next != null && engine.playbackState == Player.STATE_ENDED && engine.playWhenReady) return next
+                    }
                     lastReport = android.os.SystemClock.elapsedRealtime()
                 }
                 delay(250)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: ui(R.string.cannot_play) }
+        catch (failure: Exception) { error = failure.message ?: ui(R.string.cannot_play); return null }
         finally {
             active?.pause()
             val position = active?.currentPosition?.coerceAtLeast(0)?.div(1000.0) ?: 0.0

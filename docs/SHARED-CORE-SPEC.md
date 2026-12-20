@@ -127,7 +127,7 @@ Fields use camelCase. The source files contain the full DTO definitions.
 |---|---|---|
 | `downloadsSuspend` | none | Drain workers and preserve queued jobs |
 | `downloadsResume` | none | Grant execution time and start queued jobs |
-| `continueEpisode` | mediaId, optional legacy selection | Last selected available episode, then first unwatched, then first episode |
+| `continueEpisode` | `mediaId`, optional `afterEpisodeId` or legacy selection | Next episode after the supplied ID, otherwise the saved episode, first unwatched or first available |
 | `rememberEpisode` | mediaId, episodeId, episodeType | Save the confirmed playback selection |
 | `continueChapter` | mediaId, slug, optional legacyChapter | Saved available chapter or first chapter, plus chapter numbers |
 | `session` | none | `{revision,authenticated,username,userId,avatar}`; no token |
@@ -138,7 +138,7 @@ Fields use camelCase. The source files contain the full DTO definitions.
 | `profile` | optional username; current account by default | Public profile and core-derived `isOwn` |
 | `updateProfile` | optional displayName, bio, avatar, wallpaper, avatarPath, wallpaperPath | Saved profile; identity comes from the active session |
 | `setRating` | mediaId, mediaType, integer rating from 1 to 10 | Confirmed rating; requires an active session |
-| `videoUpscale` | `renderer` is `metal`, `gl`, `gles` or `direct2d` | Local `{maxWidth,maxHeight,vertex,passes}` shader plan for Anime4K CNN 2x S |
+| `videoUpscale` | `renderer` is `metal`, `gl`, `gles` or `direct2d`. `mode` is `anime4k`, `detail`, `sharp` or `4x`. | Local `{maxWidth,maxHeight,scale,vertex,surfaces,passes}` GPU plan |
 | `videoQualities` | native video track facts; optional selected track ID in `select` | Sorted quality choices and validated `video` ID |
 | `personalList` | kind: favorites/inprogress/done/planned/dropped | Media cards, with paging and mark grouping handled in Rust |
 | `setFavorite` | mediaId, mediaType, selected | `{selected}` |
@@ -277,22 +277,39 @@ and the same controls serve the main player and PiP. Android uses Media3 and lib
 Apple uses AVPlayer with libass for local subtitles. iOS also exposes AirPlay
 for video and audio. The native tvOS app draws styled subtitles on the TV.
 
-Video enhancement starts off and lasts for one player session. On enable,
-request `videoUpscale` once. Rust owns the model, kernel layout, orientation,
-limits and shader sources. No video frame crosses the ABI. Hosts own graphics
-resources and clocks. The input is SDR RGB, at most 1920 by 1080 pixels. The
-first four passes alternate two signed RGBA16F surfaces at input resolution.
-The fifth adds the residual to the bilinear input at twice each dimension.
-Only GL and GLES include a vertex program. GLES uses bottom-first input rows.
-Use native playback if the device cannot run the filter. Enhancement does
-not change the chosen quality, downloads or history.
+When native playback ends, send the ended report and request
+`continueEpisode` with `mediaId` and `afterEpisodeId`. This read ignores the
+saved selection. It returns `{episode:null}` for an unknown ID or the last
+episode. The core selects the lowest higher episode number with a source
+in the same dub or subtitle track. It skips duplicates and the remainder of
+a multi-episode file. When possible, it keeps the same source provider.
+Each opened episode has an independent session and report sequence.
 
-The [model](https://github.com/sb2702/websr/blob/v0.1.0/weights/anime4k/cnn-2x-s-an.json)
-is bundled with its [notice](../crates/anibel-core/src/application/anime4k/License-Anime4K.txt).
-The [pixel fixture](../crates/anibel-core/tests/fixtures/anime4k.json)
-has 3 by 2 input pixels and 6 by 4 expected pixels in row-major RGB order,
-top row first. The reference uses edge clamping and bilinear sampling. Half
-precision and GPU interpolation allow up to two levels of error per channel.
+Enhancement starts off. Request `videoUpscale` when the user selects a
+mode. Rust owns the model, kernel layout, texture reuse, orientation and
+shader code. Frames stay in the host. The input is SDR RGB up to
+1920 × 1080. The modes follow the Anibel.Net web player.
+
+| Mode | Models in order | Output per dimension |
+| --- | --- | --- |
+| `anime4k` | CNN M | 2× |
+| `detail` | CNN L | 2× |
+| `sharp` | Restore M then CNN L | 2× |
+| `4x` | CNN L then CNN S | 4× |
+
+Each pass has `inputs` in sampler order, `target` and `shader`. Input zero
+is the decoded frame. Target zero is the final output. Positive indices
+refer to `surfaces` starting at 1. Multiply both input dimensions by each
+surface's `scale`. Use RGBA8 when `color` is true and signed RGBA16F
+otherwise. Bind the destination after the inputs on Metal. Direct2D
+expands inputs with nearest-neighbor sampling for 2× passes. Only GL
+and GLES include a vertex program. GLES uses bottom-first input rows.
+
+The [model notice](../crates/anibel-core/src/application/anime4k/License-Anime4K.txt)
+lists the bundled WebSR weights. The [pixel fixture](../crates/anibel-core/tests/fixtures/anime4k.json)
+contains a 3 × 2 RGB input and one output per mode, top row first. The scalar
+reference clamps edges and uses Catmull-Rom for M and L and bilinear sampling
+for S. Half precision allows two levels of error per output channel.
 
 Core playback selects a valid local episode before resolving an online source.
 An explicit download ID must identify a complete playable download. Rust prepares

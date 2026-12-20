@@ -2,10 +2,15 @@ package net.anibel.app
 
 import android.opengl.EGL14
 import android.opengl.GLES20
-import android.widget.CheckBox
+import android.widget.Button
 import androidx.activity.compose.setContent
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.compose.ui.test.performClick
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
@@ -73,35 +78,30 @@ class LocalPlaybackTest {
             fun controls() {
                 compose.runOnIdle { compose.activity.findViewById<PlayerView>(R.id.native_player).showController() }
             }
-            controls()
-            if (isTv) {
-                compose.runOnIdle {
-                    val toggle = compose.activity.findViewById<CheckBox>(R.id.player_upscale)
-                    assertFalse(toggle.isChecked)
-                    assertTrue(toggle.performClick())
+            fun choose(current: UpscaleMode, mode: UpscaleMode) {
+                controls()
+                if (isTv) {
+                    compose.runOnIdle {
+                        val button = compose.activity.findViewById<Button>(R.id.player_upscale)
+                        assertEquals(ui(if (current == UpscaleMode.Off) R.string.player_upscale else current.label), button.text.toString())
+                        assertTrue(button.isEnabled && button.performClick())
+                    }
+                    onView(withText(ui(mode.label))).inRoot(isDialog()).perform(click())
+                } else {
+                    compose.onNodeWithTag("player_settings").performClick()
+                    compose.onNodeWithTag("player_upscale").performClick()
+                    compose.onNodeWithText(ui(current.label)).assertIsSelected()
+                    compose.onNodeWithText(ui(mode.label)).performScrollTo().performClick()
                 }
-            } else {
-                compose.onNodeWithTag("player_settings").performClick()
-                compose.onNodeWithTag("player_upscale").assertIsOff().performClick()
             }
+            choose(UpscaleMode.Off, UpscaleMode.Standard)
             compose.waitForIdle()
             compose.waitUntil(15_000) {
                 var ready = false
                 instrumentation.runOnMainSync { ready = player.playbackState == androidx.media3.common.Player.STATE_READY }
                 ready && compose.onAllNodesWithTag("player_ready").fetchSemanticsNodes().isNotEmpty()
             }
-            controls()
-            if (isTv) {
-                compose.runOnIdle {
-                    val toggle = compose.activity.findViewById<CheckBox>(R.id.player_upscale)
-                    assertEquals(ui(R.string.player_upscale), toggle.text.toString())
-                    assertTrue(toggle.isChecked && toggle.isEnabled)
-                    toggle.performClick()
-                }
-            } else {
-                compose.onNodeWithTag("player_settings").performClick()
-                compose.onNodeWithTag("player_upscale").assertIsOn().performClick()
-            }
+            choose(UpscaleMode.Standard, UpscaleMode.Off)
             compose.runOnIdle {
                 assertSame(player, compose.activity.findViewById<PlayerView>(R.id.native_player).player)
                 assertFalse(player.playWhenReady)
@@ -124,64 +124,76 @@ class LocalPlaybackTest {
     @Test fun shaderMatchesReferencePixels() {
         val folder = File(compose.activity.cacheDir, "filter-${java.util.UUID.randomUUID()}").apply { mkdirs() }
         val core = CoreClient(folder)
-        val effect = try {
-            runBlocking { Anime4K.load(core) { _, _ -> } }
+        val effects = try {
+            runBlocking {
+                UpscaleMode.entries.filter { it != UpscaleMode.Off }.map { mode ->
+                    Anime4K.load(core, mode) { _, _ -> }
+                }
+            }
         } finally {
             runBlocking { core.close() }
             folder.deleteRecursively()
         }
-        assertTrue(effect.accepts(1920, 1080))
-        assertFalse(effect.accepts(0, 1))
-        assertFalse(effect.accepts(Int.MAX_VALUE, 1))
-        assertTrue(effect.toGlShaderProgram(compose.activity, true) is PassthroughShaderProgram)
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val fixture = org.json.JSONObject(assets.open("anime4k.json").bufferedReader().use { it.readText() })
         val display = GlUtil.getDefaultEglDisplay()
         val context = GlUtil.createEglContext(EGL14.EGL_NO_CONTEXT, display, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
         val surface = GlUtil.createFocusedPlaceholderEglSurface(context, display)
         try {
-            val program = effect.toGlShaderProgram(compose.activity, false) as BaseGlShaderProgram
-            val input = GlUtil.createTexture(3, 2, false)
-            val output = GlUtil.createTexture(6, 4, false)
-            val target = GlUtil.createFboForTexture(output)
-            try {
-                // Media3 textures start at the bottom left. The shared fixture starts at the top.
-                val source = ByteBuffer.allocateDirect(24)
-                for (row in 1 downTo 0) for (x in 0..2) {
-                    val p = fixture.getJSONArray("input").getJSONArray(row * 3 + x)
-                    for (c in 0..2) source.put(p.getInt(c).toByte())
-                    source.put(255.toByte())
-                }
-                source.rewind()
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, input)
-                GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, 3, 2, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, source)
-                val size = program.configure(3, 2)
-                assertEquals(6, size.width)
-                assertEquals(4, size.height)
-                GlUtil.focusFramebufferUsingCurrentContext(target, 6, 4)
-                program.drawFrame(input, 0)
-                val result = ByteBuffer.allocateDirect(96)
-                GLES20.glReadPixels(0, 0, 6, 4, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, result)
-                GlUtil.checkGlError()
-                for (i in 0 until 24) {
-                    val offset = ((3 - i / 6) * 6 + i % 6) * 4
-                    val rgb = fixture.getJSONArray("expected").getJSONArray(i)
-                    for (c in 0..2) {
-                        val sample = result.get(offset + c).toInt() and 255
-                        assertTrue("pixel $i channel $c was $sample", kotlin.math.abs(sample - rgb.getInt(c)) <= 2)
-                    }
-                    assertEquals(255, result.get(offset + 3).toInt() and 255)
-                }
-            } finally {
-                program.release()
-                GlUtil.deleteFbo(target)
-                GlUtil.deleteTexture(output)
-                GlUtil.deleteTexture(input)
-            }
+            for (effect in effects) checkPixels(effect, fixture)
         } finally {
             GlUtil.destroyEglSurface(display, surface)
             GlUtil.destroyEglContext(display, context)
             GlUtil.terminate(display)
+        }
+    }
+
+    private fun checkPixels(effect: Anime4K, fixture: org.json.JSONObject) {
+        assertTrue(effect.accepts(1920, 1080))
+        assertFalse(effect.accepts(0, 1))
+        assertFalse(effect.accepts(Int.MAX_VALUE, 1))
+        assertTrue(effect.toGlShaderProgram(compose.activity, true) is PassthroughShaderProgram)
+        val scale = if (effect.mode == UpscaleMode.Four) 4 else 2
+        val width = 3 * scale
+        val height = 2 * scale
+        val expected = fixture.getJSONObject("modes").getJSONArray(effect.mode.id)
+        val program = effect.toGlShaderProgram(compose.activity, false) as BaseGlShaderProgram
+        val input = GlUtil.createTexture(3, 2, false)
+        val output = GlUtil.createTexture(width, height, false)
+        val target = GlUtil.createFboForTexture(output)
+        try {
+            // Media3 textures start at the bottom left. The shared fixture starts at the top.
+            val source = ByteBuffer.allocateDirect(24)
+            for (row in 1 downTo 0) for (x in 0..2) {
+                val p = fixture.getJSONArray("input").getJSONArray(row * 3 + x)
+                for (c in 0..2) source.put(p.getInt(c).toByte())
+                source.put(255.toByte())
+            }
+            source.rewind()
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, input)
+            GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, 3, 2, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, source)
+            val size = program.configure(3, 2)
+            assertEquals(width, size.width)
+            assertEquals(height, size.height)
+            GlUtil.focusFramebufferUsingCurrentContext(target, width, height)
+            program.drawFrame(input, 0)
+            val result = ByteBuffer.allocateDirect(width * height * 4)
+            GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, result)
+            GlUtil.checkGlError()
+            for (i in 0 until width * height) {
+                val offset = ((height - 1 - i / width) * width + i % width) * 4
+                val rgb = expected.getJSONArray(i)
+                for (c in 0..2) {
+                    val sample = result.get(offset + c).toInt() and 255
+                    assertTrue("${effect.mode} pixel $i channel $c was $sample", kotlin.math.abs(sample - rgb.getInt(c)) <= 2)
+                }
+                assertEquals(255, result.get(offset + 3).toInt() and 255)
+            }
+        } finally {
+            program.release()
+            GlUtil.deleteFbo(target)
+            GlUtil.deleteTexture(output)
+            GlUtil.deleteTexture(input)
         }
     }
 }

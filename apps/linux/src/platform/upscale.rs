@@ -8,15 +8,37 @@ use serde::Deserialize;
 #[serde(rename_all = "camelCase")]
 pub(super) struct Plan {
     vertex: String,
-    passes: [String; 5],
+    passes: Vec<Pass>,
+    surfaces: Vec<Surface>,
+    scale: i32,
     max_width: i32,
     max_height: i32,
+}
+
+#[derive(Deserialize)]
+struct Pass {
+    shader: String,
+    inputs: Vec<usize>,
+    target: usize,
+}
+
+#[derive(Deserialize)]
+struct Surface {
+    scale: i32,
+    color: bool,
+}
+
+struct Stage {
+    program: gl::Program,
+    inputs: Vec<usize>,
+    target: usize,
 }
 
 pub(super) struct Filter {
     context: gdk::GLContext,
     gl: gl::Context,
-    programs: Vec<gl::Program>,
+    stages: Vec<Stage>,
+    surfaces: Vec<Surface>,
     textures: Vec<gl::Texture>,
     framebuffer: Option<gl::Framebuffer>,
     vertices: Option<gl::VertexArray>,
@@ -43,35 +65,67 @@ impl Filter {
                     .map_or(std::ptr::null(), |symbol| **symbol)
             })
         };
+        if !matches!(plan.scale, 2 | 4)
+            || !(1..=1920).contains(&plan.max_width)
+            || !(1..=1080).contains(&plan.max_height)
+        {
+            return None;
+        }
+        // Slot zero reads the input. A write to zero goes to the last texture.
+        let mut surfaces = plan.surfaces;
+        surfaces.insert(
+            0,
+            Surface {
+                scale: 1,
+                color: true,
+            },
+        );
+        let output = surfaces.len();
+        surfaces.push(Surface {
+            scale: plan.scale,
+            color: true,
+        });
+        // SAFETY: area.make_current() succeeded on this GTK thread.
+        let texture_limit = unsafe { gl.get_parameter_i32(gl::MAX_TEXTURE_SIZE) } / plan.scale;
         let mut result = Self {
             context,
             gl,
-            programs: Vec::new(),
+            stages: Vec::new(),
+            surfaces,
             textures: Vec::new(),
             framebuffer: None,
             vertices: None,
             size: (0, 0),
-            limit: (plan.max_width, plan.max_height),
+            limit: (
+                plan.max_width.min(texture_limit),
+                plan.max_height.min(texture_limit),
+            ),
         };
         let gl = &result.gl;
         // SAFETY: This context is current on the GTK thread. Drop deletes even
         // partially constructed pipelines after a driver or compilation error.
         unsafe {
-            if gl.get_parameter_i32(gl::MAX_TEXTURE_SIZE) < plan.max_width.max(plan.max_height) * 2
-            {
-                return None;
-            }
             result.vertices = Some(gl.create_vertex_array().ok()?);
             result.framebuffer = Some(gl.create_framebuffer().ok()?);
-            for _ in 0..4 {
+            for _ in &result.surfaces {
                 result.textures.push(gl.create_texture().ok()?);
             }
-            for pass in &plan.passes {
+            for pass in plan.passes {
                 let program = gl.create_program().ok()?;
-                result.programs.push(program);
+                let target = if pass.target == 0 {
+                    output
+                } else {
+                    pass.target
+                };
+                let slots = pass.inputs.len();
+                result.stages.push(Stage {
+                    program,
+                    inputs: pass.inputs,
+                    target,
+                });
                 for (kind, source) in [
                     (gl::VERTEX_SHADER, &plan.vertex),
-                    (gl::FRAGMENT_SHADER, pass),
+                    (gl::FRAGMENT_SHADER, &pass.shader),
                 ] {
                     let shader = gl.create_shader(kind).ok()?;
                     gl.shader_source(shader, source);
@@ -90,8 +144,13 @@ impl Filter {
                     return None;
                 }
                 gl.use_program(Some(program));
-                gl.uniform_1_i32(gl.get_uniform_location(program, "image").as_ref(), 0);
-                gl.uniform_1_i32(gl.get_uniform_location(program, "original").as_ref(), 1);
+                for unit in 0..slots {
+                    gl.uniform_1_i32(
+                        gl.get_uniform_location(program, &format!("image{unit}"))
+                            .as_ref(),
+                        unit as i32,
+                    );
+                }
                 gl.use_program(None);
             }
             if gl.get_error() != gl::NO_ERROR {
@@ -102,11 +161,11 @@ impl Filter {
     }
 
     #[cfg(test)]
-    pub(super) fn verify_pixels(&mut self, area: &gtk::GLArea) {
+    pub(super) fn verify_pixels(&mut self, area: &gtk::GLArea, mode: &str) {
         #[derive(Deserialize)]
         struct Reference {
             input: [[u8; 3]; 6],
-            expected: [[u8; 3]; 24],
+            modes: std::collections::HashMap<String, Vec<[u8; 3]>>,
         }
         let reference: Reference = serde_json::from_str(include_str!(
             "../../../../crates/anibel-core/tests/fixtures/anime4k.json"
@@ -120,8 +179,12 @@ impl Filter {
         area.make_current();
         area.attach_buffers();
         assert!(self.draw(3, 2, &pixels));
-        let mut out = [0u8; 6 * 4 * 4];
-        // SAFETY: The current context has the 6 × 4 RGBA8 result bound.
+        let scale = self.surfaces.last().unwrap().scale as usize;
+        assert_eq!(scale, if mode == "4x" { 4 } else { 2 });
+        let expected = &reference.modes[mode];
+        assert_eq!(expected.len(), 6 * scale * scale);
+        let mut out = vec![0u8; expected.len() * 4];
+        // SAFETY: draw left its RGBA8 result bound. Its size was checked above.
         unsafe {
             self.gl.get_tex_image(
                 gl::TEXTURE_2D,
@@ -131,11 +194,11 @@ impl Filter {
                 gl::PixelPackData::Slice(Some(&mut out)),
             );
         }
-        for (sample, rgb) in out.chunks_exact(4).zip(reference.expected) {
+        for (sample, &rgb) in out.chunks_exact(4).zip(expected) {
             assert_eq!(sample[3], 255);
             assert!(
                 sample.iter().zip(rgb).all(|(v, u)| v.abs_diff(u) <= 2),
-                "{sample:?} vs {rgb:?}"
+                "{mode} {sample:?} vs {rgb:?}"
             );
         }
         area.queue_render();
@@ -167,15 +230,11 @@ impl Filter {
             gl.active_texture(gl::TEXTURE0);
             if self.size != (width, height) {
                 for (i, &texture) in self.textures.iter().enumerate() {
-                    let scale = if i == 3 { 2 } else { 1 };
-                    let format = if matches!(i, 1 | 2) {
-                        gl::RGBA16F
-                    } else {
-                        gl::RGBA8
-                    };
+                    let Surface { scale, color } = self.surfaces[i];
+                    let format = if color { gl::RGBA8 } else { gl::RGBA16F };
                     gl.bind_texture(gl::TEXTURE_2D, Some(texture));
                     for key in [gl::TEXTURE_MIN_FILTER, gl::TEXTURE_MAG_FILTER] {
-                        gl.tex_parameter_i32(gl::TEXTURE_2D, key, gl::LINEAR as i32);
+                        gl.tex_parameter_i32(gl::TEXTURE_2D, key, gl::NEAREST as i32);
                     }
                     for key in [gl::TEXTURE_WRAP_S, gl::TEXTURE_WRAP_T] {
                         gl.tex_parameter_i32(gl::TEXTURE_2D, key, gl::CLAMP_TO_EDGE as i32);
@@ -207,26 +266,25 @@ impl Filter {
                 gl::UNSIGNED_BYTE,
                 gl::PixelUnpackData::Slice(Some(rgba)),
             );
-            gl.active_texture(gl::TEXTURE1);
-            gl.bind_texture(gl::TEXTURE_2D, source);
-            gl.active_texture(gl::TEXTURE0);
-            gl.viewport(0, 0, width, height);
-            for (&program, target) in self.programs.iter().zip([1, 2, 1, 2, 3]) {
-                if target == 3 {
-                    gl.viewport(0, 0, width * 2, height * 2);
-                }
-                let texture = Some(self.textures[target]);
+            for stage in &self.stages {
+                let scale = self.surfaces[stage.target].scale;
+                gl.viewport(0, 0, width * scale, height * scale);
                 gl.framebuffer_texture_2d(
                     gl::FRAMEBUFFER,
                     gl::COLOR_ATTACHMENT0,
                     gl::TEXTURE_2D,
-                    texture,
+                    Some(self.textures[stage.target]),
                     0,
                 );
-                gl.use_program(Some(program));
+                gl.use_program(Some(stage.program));
+                for (unit, &input) in stage.inputs.iter().enumerate() {
+                    gl.active_texture(gl::TEXTURE0 + unit as u32);
+                    gl.bind_texture(gl::TEXTURE_2D, Some(self.textures[input]));
+                }
                 gl.draw_arrays(gl::TRIANGLES, 0, 3);
-                gl.bind_texture(gl::TEXTURE_2D, texture);
             }
+            gl.active_texture(gl::TEXTURE0);
+            gl.bind_texture(gl::TEXTURE_2D, self.textures.last().copied());
             gl.use_program(None);
             gl.bind_vertex_array(None);
             gl.bind_framebuffer(gl::DRAW_FRAMEBUFFER, screen);
@@ -238,10 +296,11 @@ impl Filter {
             let dx = (w - (f64::from(width) * scale).round() as i32) / 2;
             let dy = (h - (f64::from(height) * scale).round() as i32) / 2;
             // libmpv writes the top row first, OpenGL displays the bottom first.
+            let factor = self.surfaces.last().unwrap().scale;
             gl.blit_framebuffer(
                 0,
-                height * 2,
-                width * 2,
+                height * factor,
+                width * factor,
                 0,
                 x + dx,
                 y + dy,
@@ -261,8 +320,8 @@ impl Drop for Filter {
         self.context.make_current();
         // SAFETY: Filter retains this context and exclusively owns these names.
         unsafe {
-            for &program in &self.programs {
-                self.gl.delete_program(program);
+            for stage in &self.stages {
+                self.gl.delete_program(stage.program);
             }
             for &texture in &self.textures {
                 self.gl.delete_texture(texture);

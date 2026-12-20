@@ -139,7 +139,7 @@ public sealed partial class WindowsMediaEngine : IPlayerEngine, IPlaybackControl
             Task audioOpened = Task.CompletedTask;
             if (!string.IsNullOrWhiteSpace(intent.AudioSrc) && intent.AudioSrc != source)
             {
-                _audio = new MediaPlayer();
+                _audio = new MediaPlayer { Volume = _player.Volume, IsMuted = _player.IsMuted };
                 _audio.CommandManager.IsEnabled = false;
                 _audio.TimelineController = _timeline;
                 _audio.MediaFailed += OnMediaFailed;

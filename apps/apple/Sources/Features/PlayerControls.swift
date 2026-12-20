@@ -11,7 +11,6 @@ struct PlayerControls: View {
 
     @State private var visibility = Visibility.visible(.now)
     @State private var scrub: Double?
-    @State private var showInformation = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -46,15 +45,8 @@ struct PlayerControls: View {
             guard case .visible = visibility else { return }
             do {
                 try await Task.sleep(for: .seconds(5))
-                if !showInformation, session.player.timeControlStatus == .playing { visibility = .hidden }
+                if session.player.timeControlStatus == .playing { visibility = .hidden }
             } catch { }
-        }
-        .sheet(isPresented: $showInformation, onDismiss: { visibility = .visible(.now) }) {
-            NavigationStack {
-                ScrollView { VStack(alignment: .leading, spacing: 12) { Text(session.title).font(.title2.bold()); Text(session.episodeTitle) }.frame(maxWidth: .infinity, alignment: .leading).padding(24) }
-                    .navigationTitle("Інфармацыя").inlinePageTitle().softScrollEdges()
-                    .toolbar { ToolbarItem(placement: .primaryAction) { Button("Закрыць", systemImage: "xmark") { showInformation = false } } }
-            }.softScrollEdges()
         }
     }
     private func interactionChanged(_ active: Bool) {
@@ -125,16 +117,7 @@ struct PlayerControls: View {
                 }.disabled(duration == 0).accessibilityLabel("Пазіцыя прагляду").accessibilityIdentifier("player-timeline")
                 Text("−" + PlayerSession.time(max(0, duration - position))).frame(minWidth: 50)
             }.font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.9))
-            HStack {
-                Button { showInformation = true } label: {
-                    if wide { Label("Інфармацыя", systemImage: "info.circle").labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44) }
-                    else { Text("Інфармацыя").padding(.horizontal, 18).frame(minHeight: 44) }
-                }.playbackGlass(in: .capsule)
-                if wide {
-                    Spacer(minLength: 0)
-                    settings
-                }
-            }
+            if wide { settings.frame(maxWidth: .infinity, alignment: .trailing) }
             if let failure = session.failure {
                 Text(failure).font(.callout).padding(12).background(.red.opacity(0.8), in: .rect(cornerRadius: 12))
             }

@@ -15,33 +15,67 @@ async fn upscale_is_local_and_only_emits_the_bundled_filter() {
     });
     let app = app(&server);
     for renderer in ["metal", "gl", "gles", "direct2d"] {
-        let args = json!({"renderer":renderer});
-        let result = app
-            .call("videoUpscale", &args, CacheMode::Default)
-            .await
-            .unwrap();
-        assert_eq!(result["maxWidth"], 1920);
-        assert_eq!(result["maxHeight"], 1080);
-        assert_eq!(
-            result["vertex"].is_string(),
-            matches!(renderer, "gl" | "gles")
-        );
-        let passes = result["passes"].as_array().unwrap();
-        assert_eq!(passes.len(), 5);
-        for (index, pass) in passes[..4].iter().enumerate() {
-            let shader = pass.as_str().unwrap();
-            assert_eq!(shader.matches("V v = TAP(").count(), 9);
+        for (mode, scale, count) in [
+            ("anime4k", 2, 11),
+            ("detail", 2, 24),
+            ("sharp", 2, 33),
+            ("4x", 4, 29),
+        ] {
+            let args = json!({"renderer":renderer,"mode":mode});
+            let result = app
+                .call("videoUpscale", &args, CacheMode::Default)
+                .await
+                .unwrap();
+            assert_eq!(result["maxWidth"], 1920);
+            assert_eq!(result["maxHeight"], 1080);
+            assert_eq!(result["scale"], scale);
             assert_eq!(
-                shader.matches("sum +=").count(),
-                if index == 0 { 27 } else { 72 }
+                result["vertex"].is_string(),
+                matches!(renderer, "gl" | "gles")
             );
-            assert!(!shader.contains("FILTER"));
+            let surfaces = result["surfaces"].as_array().unwrap();
+            let passes = result["passes"].as_array().unwrap();
+            assert_eq!(passes.len(), count);
+            let mut written = vec![false; surfaces.len() + 1];
+            written[0] = true;
+            let input_scale = |id: usize| {
+                if id == 0 {
+                    1
+                } else {
+                    surfaces[id - 1]["scale"].as_u64().unwrap()
+                }
+            };
+            for (i, pass) in passes.iter().enumerate() {
+                let shader = pass["shader"].as_str().unwrap();
+                assert!(!shader.contains("FILTER"));
+                assert!(shader.contains("image0"));
+                let target = pass["target"].as_u64().unwrap() as usize;
+                assert_eq!(target == 0, i + 1 == count);
+                let inputs = pass["inputs"].as_array().unwrap();
+                assert!((1..=7).contains(&inputs.len()));
+                let out_scale = if target == 0 {
+                    scale
+                } else {
+                    input_scale(target)
+                };
+                for input in inputs {
+                    let id = input.as_u64().unwrap() as usize;
+                    assert!(written[id]);
+                    assert!(id == 0 || id != target);
+                    assert_eq!(
+                        input_scale(id) * if shader.contains("channel") { 2 } else { 1 },
+                        out_scale
+                    );
+                }
+                written[target] = true;
+            }
+            assert!(written.into_iter().all(|used| used));
         }
-        assert!(passes[4].as_str().unwrap().contains("channel"));
     }
     for args in [
         json!({}),
-        json!({"renderer":"remote"}),
+        json!({"renderer":"remote","mode":"detail"}),
+        json!({"renderer":"metal","mode":"unknown"}),
         json!({"renderer":1}),
     ] {
         assert!(matches!(
@@ -50,6 +84,59 @@ async fn upscale_is_local_and_only_emits_the_bundled_filter() {
         ));
     }
     network.assert_hits(0);
+}
+
+#[tokio::test]
+async fn continue_after_is_read_only_and_independent_of_saved_selection() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/graphql")
+                .body_contains("EpisodesQuery");
+            then.json_body(json!({"data":{"episodes":{"docs":[
+            {"id":"dub","episode":1,"type":"dub","url":"a","resource":2},
+            {"id":"current","episode":1,"type":"sub","url":"b","resource":2},
+            {"id":"next","episode":2,"type":"sub","url":"c","resource":2}
+        ],"totalDocs":3,"offset":0,"limit":100}}}));
+        })
+        .await;
+    let app = app(&server);
+    app.call(
+        "rememberEpisode",
+        &json!({"mediaId":"series","episodeId":"dub","episodeType":"dub"}),
+        CacheMode::Default,
+    )
+    .await
+    .unwrap();
+    for (after, expected) in [
+        ("current", Some("next")),
+        ("dub", None),
+        ("next", None),
+        ("unknown", None),
+    ] {
+        let result = app
+            .call(
+                "continueEpisode",
+                &json!({"mediaId":"series","afterEpisodeId":after}),
+                CacheMode::Default,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["episode"]["id"].as_str(), expected);
+        if expected.is_none() {
+            assert_eq!(result, json!({"episode":null}));
+        }
+    }
+    let saved = app
+        .call(
+            "continueEpisode",
+            &json!({"mediaId":"series"}),
+            CacheMode::Default,
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved["episode"]["id"], "dub");
 }
 
 #[test]

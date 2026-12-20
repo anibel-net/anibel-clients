@@ -453,7 +453,8 @@ public sealed partial class MediaDetailsPage : Page, IRecipient<SessionChangedMe
             EpisodeDisplay.Number(ep),
             ep.Id,
             EpisodeType: ep.Type,
-            EnglishTitle: Vm.Media.Title?.En)));
+            EnglishTitle: Vm.Media.Title?.En,
+            MediaId: Vm.Media.MediaId)));
     }
 
     private async void OnDownloadEpisodeClick(object sender, RoutedEventArgs e)

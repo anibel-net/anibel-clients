@@ -34,14 +34,18 @@ Windows 10 (17763). Windows 10 device validation is still required.
 
 ## Optional video enhancement
 
-The settings menu enables Anime4K for one player. WindowsMediaEngine keeps
-the same MediaPlayer and timeline. Frame notifications request at most one
-pending UI draw. Win2D uses the system shader compiler and the core's local
-HLSL programs. Copy each SDR frame to a shared GPU surface, process the
-signed intermediate channels, and display a double-size image under libass.
-The switch starts off. Embedded platform captions and unsupported inputs
-use the native surface. The smoke build tests the shared pixel fixture
-and toggles the filter during local MP4 playback.
+The Anime4K submenu offers standard 2×, 2× Detail, 2× Sharpness and 4×.
+WindowsMediaEngine keeps the same MediaPlayer and timeline when switching
+modes. Win2D compiles the core's local HLSL and uses its surface plan.
+Each SDR frame stays on the GPU. Copy blending preserves signed feature
+channels. The final image appears below libass. The filter starts off.
+Embedded platform captions and unsupported inputs use the native surface.
+The smoke build checks the shared pixels and local MP4 playback.
+
+At the end of native series playback, PlayerController asks the core for
+the next episode. PlayerHost stays in the same window and replaces the
+engine with the selected episode. Closing, seeking, replaying or replacing
+the player cancels the lookup. The workspace can keep other titles open.
 
 ## Feature structure
 

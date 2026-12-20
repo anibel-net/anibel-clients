@@ -18,11 +18,13 @@ public sealed class PlayerSurfaces
 }
 public sealed record OpenPlaybackDto(ulong SessionId, PlaybackIntentDto Intent, string[] SubtitlePaths, string ConfigDirectory, bool PreferDub);
 public sealed record PlaybackActionDto(double? SeekTo);
+internal sealed record ContinueEpisodeDto(EpisodeDto? Episode);
 
 /// <summary>Native engine adapter. Rust owns sources, assets, resume and history.</summary>
 public sealed class PlayerController(ICoreClient core) : IDisposable
 {
     private CancellationTokenSource _cts = new();
+    private CancellationTokenSource? _advance;
     private IPlayerEngine? _engine;
     private ulong _sessionId;
     private ulong _sequence;
@@ -48,13 +50,40 @@ public sealed class PlayerController(ICoreClient core) : IDisposable
     }
     public bool IsDisposed => _disposed;
 
-    public Task StartAsync(string url, string? episodeId, PlayerSurfaces surfaces, string? episodeType = null, string? downloadId = null)
+    public Task StartAsync(string url, string? episodeId, PlayerSurfaces surfaces, string? episodeType = null, string? downloadId = null, string? mediaId = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var start = StartCoreAsync(url, episodeId, surfaces, episodeType, downloadId);
+        var start = StartCoreAsync(url, episodeId, surfaces, episodeType, downloadId, mediaId);
+        Track(start);
+        return start;
+    }
+
+    internal Task<EpisodeDto?> NextEpisodeAsync(string mediaId, string afterEpisodeId)
+    {
+        if (_disposed || _advance is not null || _sessionId == 0) return Task.FromResult<EpisodeDto?>(null);
+        var task = FindNextAsync(mediaId, afterEpisodeId);
+        Track(task);
+        return task;
+    }
+
+    private async Task<EpisodeDto?> FindNextAsync(string mediaId, string afterEpisodeId)
+    {
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        _advance = pending;
+        try
+        {
+            var value = await core.CallAsync<ContinueEpisodeDto>(CoreCommand.ContinueEpisode,
+                new { mediaId, afterEpisodeId }, pending.Token);
+            return pending.IsCancellationRequested ? null : value.Episode;
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { return null; }
+        finally { _advance = null; }
+    }
+
+    private void Track(Task start)
+    {
         _starts.Add(start);
         _ = RemoveStartAsync(start);
-        return start;
     }
 
     private async Task RemoveStartAsync(Task start)
@@ -64,9 +93,14 @@ public sealed class PlayerController(ICoreClient core) : IDisposable
         finally { _starts.Remove(start); }
     }
 
-    private async Task StartCoreAsync(string url, string? episodeId, PlayerSurfaces surfaces, string? episodeType, string? downloadId)
+    private async Task StartCoreAsync(string url, string? episodeId, PlayerSurfaces surfaces, string? episodeType, string? downloadId, string? mediaId)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        // Apply audio preferences before the next source can start playing.
+        var previous = _engine as WindowsMediaEngine;
+        var volume = previous is { IsInitialized: true } ? previous.Volume : (double?)null;
+        var muted = previous is { IsInitialized: true, IsMuted: true };
+        var mode = previous?.Enhancement ?? UpscaleMode.Off;
         StopEngine();
         _cts.Dispose();
         _cts = new CancellationTokenSource();
@@ -98,12 +132,31 @@ public sealed class PlayerController(ICoreClient core) : IDisposable
             engine = new WebView2Engine(surfaces.EmbedHost);
         else
         {
-            engine = new WindowsMediaEngine(core, surfaces.VideoPanel, surfaces.EnhancedVideo, surfaces.SubtitleOverlay,
+            var native = new WindowsMediaEngine(core, surfaces.VideoPanel, surfaces.EnhancedVideo, surfaces.SubtitleOverlay,
                 opened.ConfigDirectory, opened.PreferDub);
+            if (volume is { } level)
+            {
+                native.SetVolume(level);
+                native.SetMute(muted);
+            }
+            engine = native;
         }
         _engine = engine;
         Wire(engine);
         await engine.LoadAsync(Intent, opened.SubtitlePaths, ct);
+        if (ct.IsCancellationRequested || !engine.IsInitialized) return;
+        if (mode != UpscaleMode.Off && engine is WindowsMediaEngine active)
+            await active.SetUpscaleAsync(mode);
+        if (!ct.IsCancellationRequested && mediaId is not null && episodeId is not null && episodeType is "dub" or "sub")
+        {
+            try
+            {
+                await core.CallAsync<System.Text.Json.JsonElement>(CoreCommand.RememberEpisode,
+                    new { mediaId, episodeId, episodeType }, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception) { Services.Diag.Log("Cannot save the selected episode."); }
+        }
     }
     private void Wire(IPlayerEngine engine)
     {
@@ -177,8 +230,16 @@ public sealed class PlayerController(ICoreClient core) : IDisposable
         }
         finally { _sendingReports = false; }
     }
-    public void TogglePause() => Controls?.TogglePause();
-    public void Seek(double seconds) => Controls?.Seek(seconds);
+    public void TogglePause()
+    {
+        _advance?.Cancel();
+        Controls?.TogglePause();
+    }
+    public void Seek(double seconds)
+    {
+        _advance?.Cancel();
+        Controls?.Seek(seconds);
+    }
     public void SetVolume(double volume) => Controls?.SetVolume(volume);
     public void SetMute(bool mute) => Controls?.SetMute(mute);
     public void SetSubTrack(long id) => Controls?.SetSubTrack(id);

@@ -6,17 +6,35 @@ import AVKit
 @MainActor
 final class TVPlayerMenus {
     private struct Selection: Equatable {
+        let sessionId: UInt64
+        let qualities: [PlaybackQuality]
         let quality: PlaybackQuality
         let subtitle: PlayerSession.Subtitle
-        let enabled: Bool
+        let mode: UpscaleMode
         let label: String
     }
     private var selection: Selection?
 
+    private func metadata(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
+        let item = AVMutableMetadataItem()
+        item.identifier = identifier
+        item.value = value as NSString
+        item.extendedLanguageTag = "und"
+        return item
+    }
+
     func update(_ controller: AVPlayerViewController, session: PlayerSession) {
-        let current = Selection(quality: session.quality, subtitle: session.subtitle,
-                                enabled: session.upscaleEnabled, label: session.upscaleLabel)
-        guard current != selection else { return }
+        let current = Selection(sessionId: session.opened.sessionId, qualities: session.qualities,
+                                quality: session.quality, subtitle: session.subtitle,
+                                mode: session.upscaleMode, label: session.upscaleLabel)
+        guard current != selection, let item = session.player.currentItem else { return }
+        if current.sessionId != selection?.sessionId {
+            controller.allowedSubtitleOptionLanguages = session.opened.subtitlePaths.isEmpty ? nil : []
+            item.externalMetadata = [
+                metadata(.commonIdentifierTitle, session.title),
+                metadata(.iTunesMetadataTrackSubTitle, session.episodeTitle)
+            ]
+        }
         selection = current
         var menus: [UIMenuElement] = []
         if !session.opened.subtitlePaths.isEmpty {
@@ -37,11 +55,11 @@ final class TVPlayerMenus {
             menus.append(UIMenu(title: "Якасць", image: UIImage(systemName: "gearshape"),
                                 options: .singleSelection, children: choices))
         }
-        let options = [false, true].map { enabled in
-            UIAction(title: enabled ? "Уключыць" : "Выключыць",
-                     attributes: !enabled || session.canUpscale ? [] : .disabled,
-                     state: current.enabled == enabled ? .on : .off) { [weak session] _ in
-                session?.setUpscale(enabled)
+        let options = UpscaleMode.allCases.map { mode in
+            UIAction(title: mode.label,
+                     attributes: mode == .off || session.canUpscale ? [] : .disabled,
+                     state: current.mode == mode ? .on : .off) { [weak session] _ in
+                session?.setUpscale(mode)
             }
         }
         menus.append(UIMenu(title: current.label, image: UIImage(systemName: "sparkles"),

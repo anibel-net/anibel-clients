@@ -30,12 +30,15 @@ to 64 MiB and 64 entries. WSL fixture screenshots cover wide and narrow layouts.
 
 ## Optional video enhancement
 
-Select **Tracks and quality → Anime4K 2×** to process the current video locally.
-The switch starts off. The GL area uses OpenGL 3.3 and two signed half-float
-textures for SDR inputs through 1920 × 1080. libmpv supplies the source frame
-including subtitles. Missing GL support or an unsupported frame restores the
-normal GTK picture. The local playback test checks the shader output against
-the common reference and verifies paused position and subtitle pixels.
+Select **Tracks and quality → Anime4K**. Choose standard 2×, 2× Detail,
+2× Sharpness or 4×. The filter starts off and uses OpenGL 3.3 for SDR
+video up to 1920 × 1080. Higher modes require more video memory. libmpv
+supplies the source frame including subtitles. Missing GL support or an
+unsupported frame restores the normal GTK picture.
+
+When an episode ends, libmpv plays the next available episode on the same
+dub or subtitle track in the same window. The local playback test checks
+the change of episode, paused position and reference pixels for each mode.
 
 ## Arch and WSL
 

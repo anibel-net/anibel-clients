@@ -310,7 +310,11 @@
     <string name="player_fill">Запоўніць экран</string>
     <string name="player_fit">Паказаць відэа цалкам</string>
     <string name="player_pip">Відарыс у відарысе</string>
-    <string name="player_upscale">Anime4K 2×</string>
+    <string name="player_upscale">Anime4K</string>
+    <string name="player_upscale_standard">Anime4K 2×</string>
+    <string name="player_upscale_detail">2× · Дэталі</string>
+    <string name="player_upscale_sharp">2× · Рэзкасць</string>
+    <string name="player_upscale_four">Anime4K 4×</string>
     <string name="player_upscale_loading">Падрыхтоўка Anime4K…</string>
     <string name="player_upscale_unavailable">Anime4K недаступны</string>
     <string name="player_quality">Якасць відэа</string>

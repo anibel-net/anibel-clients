@@ -204,8 +204,13 @@ private struct MacTransport: View {
                 }.pickerStyle(.inline)
                 Divider()
             }
-            Toggle(session.upscaleLabel, isOn: Binding(get: { session.upscaleEnabled }, set: session.setUpscale))
-                .disabled(!session.canUpscale)
+            Section(session.upscaleLabel) {
+                Picker(session.upscaleLabel, selection: Binding(get: { session.upscaleMode }, set: session.setUpscale)) {
+                    ForEach(UpscaleMode.allCases, id: \.self) { mode in
+                        Text(mode.label).tag(mode).disabled(mode != .off && !session.canUpscale)
+                    }
+                }.pickerStyle(.inline)
+            }
         } label: {
             HStack(spacing: 4) {
                 if session.upscaleEnabled { Image(systemName: "sparkles") }

@@ -42,7 +42,7 @@ pub struct Player {
     engine: Engine,
     area: gtk::Picture,
     enhanced: gtk::GLArea,
-    upscale: adw::SwitchRow,
+    upscale: adw::ComboRow,
     filter: RefCell<Option<Filter>>,
     title: String,
     pause: gtk::ToggleButton,
@@ -53,7 +53,8 @@ pub struct Player {
     time: gtk::Label,
     track_controls: gtk::ListBox,
     track_choices: RefCell<Vec<TrackChoice>>,
-    open: Value,
+    open: RefCell<Value>,
+    series: Option<(String, RefCell<String>)>,
     tracks: RefCell<Value>,
     sequence: Cell<u64>,
     reports: RefCell<VecDeque<Value>>,
@@ -64,7 +65,12 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(app: &Rc<App>, open: Value, title: &str) -> Result<Rc<Self>, glib::BoolError> {
+    pub fn new(
+        app: &Rc<App>,
+        open: Value,
+        title: &str,
+        series: Option<(&str, &str)>,
+    ) -> Result<Rc<Self>, glib::BoolError> {
         if open["intent"]["kind"] != "native" || open["sessionId"].as_u64().is_none() {
             return Err(glib::bool_error!("Unsupported playback source"));
         }
@@ -195,7 +201,17 @@ impl Player {
             .popover(&gtk::Popover::builder().child(&volume).build())
             .build();
         row.append(&volume_menu);
-        let upscale = adw::SwitchRow::builder().title("Anime4K 2×").build();
+        let modes = [
+            ("off", app.t("Выключана", "Off")),
+            ("anime4k", "Anime4K 2×"),
+            ("detail", app.t("2× · Дэталі", "2× · Detail")),
+            ("sharp", app.t("2× · Рэзкасць", "2× · Sharpness")),
+            ("4x", "Anime4K 4×"),
+        ];
+        let upscale = adw::ComboRow::builder()
+            .title("Anime4K")
+            .model(&gtk::StringList::new(&modes.map(|(_, label)| label)))
+            .build();
         let track_controls = ui::list();
         track_controls.set_margin_start(6);
         track_controls.set_margin_end(6);
@@ -241,7 +257,9 @@ impl Player {
             time,
             track_controls,
             track_choices: RefCell::new(Vec::new()),
-            open,
+            open: RefCell::new(open),
+            series: series
+                .map(|(media, episode)| (media.to_owned(), RefCell::new(episode.to_owned()))),
             tracks: RefCell::new(Value::Null),
             sequence: Cell::new(0),
             reports: RefCell::new(VecDeque::new()),
@@ -271,9 +289,11 @@ impl Player {
             glib::Propagation::Stop
         });
         let weak = Rc::downgrade(&player);
-        player.upscale.connect_active_notify(move |row| {
-            if let Some(player) = weak.upgrade() {
-                player.set_enhancement(row.is_active());
+        player.upscale.connect_selected_notify(move |row| {
+            if let Some(player) = weak.upgrade()
+                && let Some(&(mode, _)) = modes.get(row.selected() as usize)
+            {
+                player.set_enhancement(row.selected(), mode);
             }
         });
         let weak = Rc::downgrade(&player);
@@ -472,7 +492,11 @@ impl Player {
                 player.draw();
             }
         });
-        let source = self.open["intent"]["videoSrc"]
+        self.load_file();
+    }
+
+    fn load_file(self: &Rc<Self>) {
+        let source = self.open.borrow()["intent"]["videoSrc"]
             .as_str()
             .unwrap_or_default()
             .to_owned();
@@ -504,9 +528,9 @@ impl Player {
         }
     }
 
-    fn set_enhancement(self: &Rc<Self>, active: bool) {
-        if !active {
-            self.filter.borrow_mut().take();
+    fn set_enhancement(self: &Rc<Self>, selected: u32, mode: &'static str) {
+        self.filter.borrow_mut().take();
+        if mode == "off" {
             self.enhanced.set_visible(false);
             self.draw();
             return;
@@ -518,12 +542,12 @@ impl Player {
         self.upscale.set_sensitive(false);
         glib::spawn_future_local(async move {
             let plan = app
-                .call(Command::VideoUpscale, json!({"renderer":"gl"}))
+                .call(Command::VideoUpscale, json!({"renderer":"gl","mode":mode}))
                 .await
                 .ok()
                 .and_then(|data| serde_json::from_value(data).ok());
             if matches!(player.phase.get(), Phase::Closing | Phase::Closed)
-                || !player.upscale.is_active()
+                || player.upscale.selected() != selected
             {
                 return;
             }
@@ -546,7 +570,7 @@ impl Player {
             ));
         }
         self.upscale.set_sensitive(false);
-        self.upscale.set_active(false);
+        self.upscale.set_selected(0);
     }
 
     fn draw_enhanced(&self) -> bool {
@@ -579,7 +603,7 @@ impl Player {
         for event in events {
             match event {
                 Event::Loaded => {
-                    let intent = self.open.clone();
+                    let intent = self.open.borrow().clone();
                     self.command(move |mpv| {
                         if let Some(audio) = intent["intent"]["audioSrc"].as_str() {
                             mpv.command("audio-add", &[audio, "select"])?;
@@ -726,9 +750,28 @@ impl Player {
                 .iter()
                 .filter(|track| track["type"] == "video")
                 .collect();
-            if let Ok(defaults)=app.call(Command::SelectTracks,json!({"audio":audio,"subtitles":subtitles,"preferDub":player.open["preferDub"]})).await {
-                if *player.tracks.borrow()!=tracks || player.phase.get()!=Phase::Active{return;}
-                for (key,property,kind) in [("audio","aid","audio"),("subtitle","sid","sub")] {if !previous.as_array().into_iter().flatten().any(|track|track["type"]==kind){player.select(property,defaults[key].as_i64());}}
+            let prefer_dub = player.open.borrow()["preferDub"].clone();
+            if let Ok(defaults) = app
+                .call(
+                    Command::SelectTracks,
+                    json!({"audio":audio,"subtitles":subtitles,"preferDub":prefer_dub}),
+                )
+                .await
+            {
+                if *player.tracks.borrow() != tracks || player.phase.get() != Phase::Active {
+                    return;
+                }
+                for (key, property, kind) in [("audio", "aid", "audio"), ("subtitle", "sid", "sub")]
+                {
+                    if !previous
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|track| track["type"] == kind)
+                    {
+                        player.select(property, defaults[key].as_i64());
+                    }
+                }
             }
             let quality = app
                 .call(Command::VideoQualities, json!({"tracks":video}))
@@ -837,7 +880,7 @@ impl Player {
             return;
         };
         self.sequence.set(sequence);
-        let report = json!({"sessionId":self.open["sessionId"],"sequence":sequence,"event":event,"position":self.position(),"duration":self.duration()});
+        let report = json!({"sessionId":self.open.borrow()["sessionId"],"sequence":sequence,"event":event,"position":self.position(),"duration":self.duration()});
         let mut reports = self.reports.borrow_mut();
         if event == "position"
             && reports
@@ -859,10 +902,14 @@ impl Player {
                     break;
                 };
                 if let Some(app) = player.app.upgrade() {
+                    let ended = report["event"] == "ended";
                     match app.call(Command::PlaybackReport, report).await {
                         Ok(result) => {
                             if let Some(position) = result["seekTo"].as_f64() {
                                 player.seek_to(position);
+                            }
+                            if ended && player.phase.get() == Phase::Ended {
+                                player.advance(&app).await;
                             }
                         }
                         Err(_) => {
@@ -879,6 +926,77 @@ impl Player {
             player.reporter.borrow_mut().take();
         }));
     }
+    // Run on the ordered reporter so close() also waits for an in-flight
+    // transition. Reuse the same mpv instance, window and enhancement choice.
+    async fn advance(self: &Rc<Self>, app: &App) {
+        let Some((media, current)) = &self.series else {
+            return;
+        };
+        let args = json!({"mediaId":media,"afterEpisodeId":current.borrow().as_str()});
+        let Ok(next) = app.call(Command::ContinueEpisode, args).await else {
+            if self.phase.get() == Phase::Ended {
+                app.notice(app.t(
+                    "Не ўдалося атрымаць наступную серыю",
+                    "Cannot get the next episode",
+                ));
+            }
+            return;
+        };
+        let episode = &next["episode"];
+        let Some(id) = episode["id"].as_str() else {
+            return;
+        };
+        if self.phase.get() != Phase::Ended {
+            return;
+        }
+        let args = json!({"url":episode["url"],"episodeId":id,"episodeType":episode["type"],"preferDash":true});
+        let Ok(open) = app.call(Command::PlaybackOpen, args).await else {
+            if self.phase.get() == Phase::Ended {
+                app.notice(app.t("Не ўдалося адкрыць відэа", "Cannot open the video"));
+            }
+            return;
+        };
+        if self.phase.get() != Phase::Ended || open["intent"]["kind"] != "native" {
+            let _ = app
+                .call(
+                    Command::PlaybackReport,
+                    json!({"sessionId":open["sessionId"],"sequence":1,"event":"close"}),
+                )
+                .await;
+            if self.phase.get() == Phase::Ended {
+                app.notice(app.t(
+                    "Наступная серыя даступная ў браўзеры",
+                    "The next episode opens in a browser",
+                ));
+            }
+            return;
+        }
+        self.report("close");
+        self.sequence.set(0);
+        self.phase.set(Phase::Preparing);
+        self.requested_seek.set(None);
+        self.tracks.replace(Value::Null);
+        self.track_choices.borrow_mut().clear();
+        current.replace(id.to_owned());
+        let fonts = open["configDirectory"]
+            .as_str()
+            .map(|dir| std::path::Path::new(dir).join("fonts"));
+        self.open.replace(open);
+        if let Some(fonts) = fonts {
+            self.command(move |mpv| {
+                mpv.set_property("sub-fonts-dir", fonts.to_string_lossy().as_ref())
+            });
+        }
+        self.load_file();
+        self.set_paused(false);
+        let _ = app
+            .call(
+                Command::RememberEpisode,
+                json!({"mediaId":media,"episodeId":id,"episodeType":episode["type"]}),
+            )
+            .await;
+    }
+
     fn begin_close(self: &Rc<Self>) {
         if matches!(self.phase.get(), Phase::Closing | Phase::Closed) {
             return;
@@ -973,7 +1091,7 @@ impl Player {
             "Metadata" => {
                 let track = glib::variant::ObjectPath::try_from(format!(
                     "/net/anibel/Anibel/track/{}",
-                    self.open["sessionId"].as_u64().unwrap_or(0)
+                    self.open.borrow()["sessionId"].as_u64().unwrap_or(0)
                 ))
                 .expect("Numeric track identity");
                 std::collections::HashMap::from([

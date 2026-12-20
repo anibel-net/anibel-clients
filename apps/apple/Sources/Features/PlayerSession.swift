@@ -17,11 +17,15 @@ enum PlayerDestination: Identifiable {
 final class PlayerSession: Identifiable {
     enum Phase { case opening, playing, ended, closed }
     private enum Report: String { case ready, position, ended, close }
-    nonisolated var id: UInt64 { opened.sessionId }
+    // The window and AVPlayer remain stable while each episode gets a
+    // separate core session, asset, track selection and report sequence.
+    nonisolated let id: UInt64
     let title: String
-    let episodeTitle: String
+    private let mediaId: String
     let player: AVPlayer
-    let opened: PlaybackOpen
+    private var current: Source
+    var opened: PlaybackOpen { current.opened }
+    var episodeTitle: String { current.episode.title ?? current.episode.name }
     private(set) var phase = Phase.opening
     private(set) var failure: String?
     private(set) var subtitleImage: CGImage?
@@ -39,7 +43,7 @@ final class PlayerSession: Identifiable {
     var outputSize = CGSize(width: 1280, height: 720)
     private(set) var presentationSize = CGSize(width: 16, height: 9)
     private let core: CoreClient
-    private let source: AVURLAsset
+    private var advanceTask: Task<Void, Never>?
     // The resource loader holds its delegate weakly.
     private var playlist: FixedQualityPlaylist?
     private var qualityTask: Task<Void, Never>?
@@ -53,21 +57,42 @@ final class PlayerSession: Identifiable {
     private var reportTask: Task<Void, Never>?
     private var subtitleTask: Task<Void, Never>?
 
-    private init(core: CoreClient, opened: PlaybackOpen, title: String, episode: Episode, url: URL) {
+    private struct Source {
+        let episode: Episode
+        let opened: PlaybackOpen
+        let asset: AVURLAsset
+
+        init(_ episode: Episode, _ opened: PlaybackOpen) throws {
+            guard opened.intent.kind == .native, let address = opened.intent.videoSrc,
+                  let url = address.hasPrefix("/") ? URL(fileURLWithPath: address) : URL(string: address),
+                  ["https", "http", "file"].contains(url.scheme ?? ""), opened.intent.audioSrc == nil else {
+                throw CoreFailure(code: "unsupported", message: "This source is not supported by the Apple player")
+            }
+            self.episode = episode
+            self.opened = opened
+            asset = AVURLAsset(url: url)
+        }
+    }
+
+    private init(core: CoreClient, source: Source, mediaId: String, title: String) {
         self.core = core
-        self.opened = opened
+        self.id = source.opened.sessionId
+        self.mediaId = mediaId
+        self.current = source
         self.title = title
-        self.episodeTitle = episode.title ?? episode.name
-        self.source = AVURLAsset(url: url)
         self.player = AVPlayer()
         #if !os(iOS)
         self.player.allowsExternalPlayback = false
         #endif
     }
 
-    static func open(core: CoreClient, episode: Episode, mediaId: String, title: String, preferredHeight: CGFloat? = nil) async throws -> PlayerDestination {
+    private static func resolve(_ episode: Episode, core: CoreClient) async throws -> PlaybackOpen {
         guard let address = episode.url else { throw CoreFailure(code: "not_found", message: "No source") }
-        let opened: PlaybackOpen = try await core.call(.playbackOpen, ["url": .string(address), "episodeId": .string(episode.id), "episodeType": .string(episode.type ?? "sub"), "preferDash": .bool(false)])
+        return try await core.call(.playbackOpen, ["url": .string(address), "episodeId": .string(episode.id), "episodeType": .string(episode.type ?? "sub"), "preferDash": .bool(false)])
+    }
+
+    static func open(core: CoreClient, episode: Episode, mediaId: String, title: String, preferredHeight: CGFloat? = nil) async throws -> PlayerDestination {
+        let opened = try await resolve(episode, core: core)
         if opened.intent.kind == .embed, let url = DrivePreview.url(for: opened.intent.pageUrl) {
             await release(opened, core: core)
             try Task.checkCancellation()
@@ -76,17 +101,13 @@ final class PlayerSession: Identifiable {
         var allocated: PlayerSession?
         do {
             try Task.checkCancellation()
-            guard opened.intent.kind == .native, let source = opened.intent.videoSrc,
-                  let url = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source),
-                  ["https", "http", "file"].contains(url.scheme ?? ""), opened.intent.audioSrc == nil else {
-                throw CoreFailure(code: "unsupported", message: "This source is not supported by the Apple player")
-            }
-            let session = PlayerSession(core: core, opened: opened, title: title, episode: episode, url: url)
+            let session = try PlayerSession(core: core, source: Source(episode, opened), mediaId: mediaId, title: title)
             allocated = session
+            #if os(iOS) || os(tvOS)
+            try await PlaybackAudioSession.activate(true)
+            #endif
             try await session.prepare(preferredHeight: preferredHeight)
-            try Task.checkCancellation()
-            let _: CoreStatus = try await core.call(.rememberEpisode, ["mediaId": .string(mediaId), "episodeId": .string(episode.id), "episodeType": .string(episode.type ?? "sub")])
-            try Task.checkCancellation()
+            session.observeTime()
             session.player.play()
             return .video(session)
         } catch {
@@ -107,10 +128,7 @@ final class PlayerSession: Identifiable {
     }
 
     private func prepare(preferredHeight: CGFloat?) async throws {
-        #if os(iOS) || os(tvOS)
-        try await PlaybackAudioSession.activate(true)
-        #endif
-        qualities = await PlaybackQuality.choices(for: source, core: core)
+        qualities = await PlaybackQuality.choices(for: current.asset, core: core)
         try Task.checkCancellation()
         if let preferredHeight, !usesAirPlay, let choice = qualities.first(where: { $0.height == preferredHeight }) {
             do { try await install(choice) }
@@ -144,6 +162,16 @@ final class PlayerSession: Identifiable {
             subtitle = .external(id - 1)
             try await subtitles.load(path: opened.subtitlePaths[id - 1], fonts: opened.configDirectory + "/fonts")
         }
+        try Task.checkCancellation()
+        let episode = current.episode
+        let _: CoreStatus = try await core.call(.rememberEpisode, [
+            "mediaId": .string(mediaId), "episodeId": .string(episode.id),
+            "episodeType": .string(episode.type ?? "sub")
+        ])
+        try Task.checkCancellation()
+    }
+
+    private func observeTime() {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 24, preferredTimescale: 600), queue: .main) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -173,10 +201,55 @@ final class PlayerSession: Identifiable {
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self, weak item] _ in
             Task { @MainActor in
-                guard let self, self.phase != .closed, self.player.currentItem === item else { return }
+                guard let self, let item, self.phase == .playing, self.player.currentItem === item else { return }
                 self.phase = .ended
                 self.report(.ended)
+                self.advanceTask = Task { [weak self] in await self?.advance() }
             }
+        }
+    }
+
+    private func advance() async {
+        do {
+            let next: ContinueEpisode = try await core.call(.continueEpisode, [
+                "mediaId": .string(mediaId), "afterEpisodeId": .string(current.episode.id)
+            ])
+            guard let episode = next.episode, phase == .ended, !Task.isCancelled else { return }
+            let pending = try await Self.resolve(episode, core: core)
+            let replacement: Source
+            do {
+                replacement = try Source(episode, pending)
+                qualityTask?.cancel()
+                subtitleTask?.cancel()
+                await qualityTask?.value
+                await subtitleTask?.value
+                await renderTask?.value
+                try Task.checkCancellation()
+                guard phase == .ended, player.rate == 0 else { throw CancellationError() }
+            } catch {
+                await Self.release(pending, core: core)
+                throw error
+            }
+
+            let height = quality.height
+            report(.close)
+            phase = .opening
+            enhancedVideo?.detachItem()
+            player.replaceCurrentItem(with: nil)
+            current = replacement
+            sequence = 0
+            playlist = nil
+            audioGroup = nil
+            embeddedGroup = nil
+            subtitleTask = nil
+            subtitle = .off
+            subtitleImage = nil
+            try await prepare(preferredHeight: height)
+            if !canUpscale { setUpscale(.off) }
+            player.play()
+        } catch {
+            guard phase != .closed, !Task.isCancelled, !(error is CancellationError) else { return }
+            failure = "Не ўдалося адкрыць наступную серыю."
         }
     }
 
@@ -189,6 +262,11 @@ final class PlayerSession: Identifiable {
         if let size = player.currentItem?.presentationSize, size != presentationSize,
            size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite {
             presentationSize = size
+        }
+        // AVKit can also replay directly from the tvOS transport controls.
+        if phase == .ended, player.rate != 0 {
+            advanceTask?.cancel()
+            phase = .playing
         }
         if phase == .opening, player.currentItem?.status == .readyToPlay {
             phase = .playing
@@ -217,7 +295,7 @@ final class PlayerSession: Identifiable {
     }
 
     enum Upscale {
-        case off, preparing(Task<Void, Never>), active(EnhancedVideo), unavailable
+        case off, preparing(UpscaleMode, Task<Void, Never>), active(EnhancedVideo), unavailable
     }
 
     var enhancedVideo: EnhancedVideo? {
@@ -225,12 +303,15 @@ final class PlayerSession: Identifiable {
         return nil
     }
 
-    var upscaleEnabled: Bool {
+    var upscaleMode: UpscaleMode {
         switch upscale {
-        case .preparing, .active: true
-        case .off, .unavailable: false
+        case .preparing(let mode, _): mode
+        case .active(let video): video.mode
+        case .off, .unavailable: .off
         }
     }
+
+    var upscaleEnabled: Bool { upscaleMode != .off }
 
     var canUpscale: Bool {
         guard !usesAirPlay, phase != .closed else { return false }
@@ -240,24 +321,20 @@ final class PlayerSession: Identifiable {
     }
 
     var upscaleLabel: String {
-        if case .unavailable = upscale { return "Anime4K 2× · Недаступна" }
-        if usesAirPlay { return "Anime4K 2× · Без AirPlay" }
-        if case .embedded = subtitle { return "Anime4K 2× · Без убудаваных субцітраў" }
-        return "Anime4K 2×"
+        if case .unavailable = upscale { return "Anime4K · Недаступна" }
+        if usesAirPlay { return "Anime4K · Без AirPlay" }
+        if case .embedded = subtitle { return "Anime4K · Без убудаваных субцітраў" }
+        return "Anime4K"
     }
 
-    func setUpscale(_ enabled: Bool) {
-        guard enabled != upscaleEnabled else { return }
-        if !enabled {
-            if case .preparing(let task) = upscale { task.cancel() }
-            enhancedVideo?.stop()
-            upscale = .off
-            return
-        }
-        guard canUpscale else { return }
-        upscale = .preparing(Task { [weak self, core] in
+    func setUpscale(_ mode: UpscaleMode) {
+        guard mode != upscaleMode, mode == .off || canUpscale else { return }
+        if case .preparing(_, let task) = upscale { task.cancel() }
+        enhancedVideo?.stop()
+        guard mode != .off else { upscale = .off; return }
+        upscale = .preparing(mode, Task { [weak self, core] in
             do {
-                let filter = try await Anime4K.load(core: core)
+                let filter = try await Anime4K.load(core: core, mode: mode)
                 guard !Task.isCancelled, let self else { return }
                 guard canUpscale else { upscale = .off; return }
                 upscale = .active(try EnhancedVideo(filter, session: self))
@@ -269,8 +346,12 @@ final class PlayerSession: Identifiable {
 
     func upscaleFailed(_ video: EnhancedVideo) {
         guard video === enhancedVideo else { return }
-        video.stop()
-        upscale = .unavailable
+        if video.mode != .anime4k, canUpscale {
+            setUpscale(.anime4k)
+        } else {
+            video.stop()
+            upscale = .unavailable
+        }
     }
 
     func selectQuality(_ option: PlaybackQuality) {
@@ -292,11 +373,11 @@ final class PlayerSession: Identifiable {
     private func install(_ choice: PlaybackQuality) async throws {
         let loader: FixedQualityPlaylist?
         if case .fixed(_, let resolution) = choice {
-            loader = try await FixedQualityPlaylist.load(from: source.url, resolution: resolution)
+            loader = try await FixedQualityPlaylist.load(from: current.asset.url, resolution: resolution)
         } else {
             loader = nil
         }
-        let asset = loader?.makeAsset() ?? source
+        let asset = loader?.makeAsset() ?? current.asset
         let audible = try await asset.loadMediaSelectionGroup(for: .audible)
         let legible = try await asset.loadMediaSelectionGroup(for: .legible)
         try Task.checkCancellation()
@@ -353,7 +434,7 @@ final class PlayerSession: Identifiable {
         let previous = subtitleTask
         previous?.cancel()
         subtitle = option
-        if !canUpscale { setUpscale(false) }
+        if !canUpscale { setUpscale(.off) }
         subtitleImage = nil
         subtitleTask = Task {
             await previous?.value
@@ -381,7 +462,10 @@ final class PlayerSession: Identifiable {
     func seek(to seconds: Double) {
         let duration = player.currentItem?.duration.seconds ?? 0
         guard phase != .closed, seconds.isFinite, duration.isFinite, duration > 0 else { return }
-        if phase == .ended { phase = .playing }
+        if phase == .ended {
+            advanceTask?.cancel()
+            phase = .playing
+        }
         player.seek(to: CMTime(seconds: min(duration, max(0, seconds)), preferredTimescale: 600))
     }
 
@@ -415,25 +499,29 @@ final class PlayerSession: Identifiable {
         sequence = next
         let position = player.currentTime().seconds
         let duration = player.currentItem?.duration.seconds ?? 0
-        let args: [String: JSONValue] = ["sessionId": .unsigned(id), "sequence": .unsigned(next), "event": .string(event.rawValue), "position": .number(position.isFinite ? max(0,position) : 0), "duration": .number(duration.isFinite ? max(0,duration) : 0)]
+        let sessionId = opened.sessionId
+        let args: [String: JSONValue] = ["sessionId": .unsigned(sessionId), "sequence": .unsigned(next), "event": .string(event.rawValue), "position": .number(position.isFinite ? max(0,position) : 0), "duration": .number(duration.isFinite ? max(0,duration) : 0)]
         let previous = reportTask
         reportTask = Task { [weak self, core] in
             await previous?.value
             do {
                 let action: PlaybackAction = try await core.call(.playbackReport, args)
-                if event == .ready, let target = action.seekTo, target.isFinite, self?.phase == .playing {
+                if self?.opened.sessionId == sessionId, event == .ready, let target = action.seekTo, target.isFinite, self?.phase == .playing {
                     await self?.player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
                 }
             } catch { self?.failure = "Не ўдалося захаваць пазіцыю прагляду." }
-            if self?.sequence == next { self?.reportTask = nil }
+            if self?.opened.sessionId == sessionId, self?.sequence == next { self?.reportTask = nil }
         }
     }
 
     func close() async {
         guard phase != .closed else { return }
         phase = .closed
-        setUpscale(false)
+        advanceTask?.cancel()
+        setUpscale(.off)
         player.pause()
+        await advanceTask?.value
+        advanceTask = nil
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
         if let positionObserver { player.removeTimeObserver(positionObserver); self.positionObserver = nil }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver); self.endObserver = nil }
@@ -483,7 +571,7 @@ struct PlayerScreen: View {
             PlayerControls(session: session, close: close)
                 .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
                     if session.usesAirPlay {
-                        session.setUpscale(false)
+                        session.setUpscale(.off)
                         session.selectQuality(.automatic)
                     }
                 }
@@ -536,12 +624,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
         #if os(iOS)
         controller.showsPlaybackControls = false
         #elseif os(tvOS)
-        if !session.opened.subtitlePaths.isEmpty { controller.allowedSubtitleOptionLanguages = [] }
         context.coordinator.menus.update(controller, session: session)
-        controller.player?.currentItem?.externalMetadata = [
-            metadata(.commonIdentifierTitle, session.title),
-            metadata(.iTunesMetadataTrackSubTitle, session.episodeTitle)
-        ]
         #endif
         controller.view.accessibilityIdentifier = "native-player"
         if let overlay = controller.contentOverlayView {
@@ -562,17 +645,6 @@ private struct NativePlayer: UIViewControllerRepresentable {
         context.coordinator.subtitle.image = session.subtitleImage.map { UIImage(cgImage: $0) }
         if let overlay = controller.contentOverlayView { session.enhancedVideo?.attach(to: overlay) }
     }
-
-    #if os(tvOS)
-    private func metadata(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
-        let item = AVMutableMetadataItem()
-        item.identifier = identifier
-        item.value = value as NSString
-        item.extendedLanguageTag = "und"
-        return item
-    }
-
-    #endif
 }
 #endif
 

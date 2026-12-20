@@ -30,15 +30,24 @@ in Caches. The OS can remove local history.
 
 ### Sharpen soft video
 
-In build 6 and later, choose **Anime4K 2×** from the quality menu on Mac and
-iPhone, or the sparkles menu on Apple TV. The switch starts off for each
-player. Choose the best source resolution first. The filter doubles the
-decoded frame dimensions locally. It can sharpen line art, use more battery
-and accentuate compression artifacts.
+In build 7, open the gear menu on iPhone or the quality menu on Mac and
+choose **Anime4K**. On Apple TV, open the sparkles menu. Select the best
+source quality first. Enhancement starts off. Try **Anime4K 2×** for line
+art, **2× · Дэталі** for finer detail or **2× · Рэзкасць** for a softer
+source. **Anime4K 4×** applies two 2× models in sequence. It needs the
+most memory. All modes can increase battery use and accentuate artifacts.
 
-The Metal path supports SDR video up to 1920 × 1080. It draws below styled
-ASS subtitles. Selecting an embedded caption track or AirPlay returns to
-native video. Web previews use their own player.
+Metal processes SDR video up to 1920 × 1080 below styled ASS subtitles.
+If the device falls behind, the player tries standard 2× and then native
+video. Embedded captions and AirPlay use native video. Web previews use
+their own player.
+
+### Play a series
+
+A finished episode starts the next available episode in the same subtitle
+or dub track. The player keeps its window, enhancement setting and selected
+height when available. The last episode stops. Closing the player or
+replaying cancels a pending change. This requires a native video source.
 
 ### Use the Mac app
 

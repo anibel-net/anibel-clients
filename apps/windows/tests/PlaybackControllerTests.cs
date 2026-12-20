@@ -7,6 +7,47 @@ namespace Anibel.App.Tests;
 public class PlayerControllerTests
 {
     [Fact]
+    public async Task Next_episode_uses_the_finished_episode_and_series()
+    {
+        var episode = new EpisodeDto { Id = "next", Episode = 3, Type = "dub" };
+        var core = new FakeCoreClient { Handler = (op, _, _) => Task.FromResult<object?>(
+            op == "continueEpisode" ? new ContinueEpisodeDto(episode) : new PlaybackActionDto(null)) };
+        using var controller = new PlayerController(core);
+        controller.AttachForTesting(new FakeEngine(), 7);
+        Assert.Same(episode, await controller.NextEpisodeAsync("series", "finished"));
+        var call = Assert.Single(core.Calls);
+        Assert.Equal("continueEpisode", call.Op);
+        Assert.Equal("series", call.Args.GetProperty("mediaId").GetString());
+        Assert.Equal("finished", call.Args.GetProperty("afterEpisodeId").GetString());
+    }
+
+    [Theory]
+    [InlineData("seek")]
+    [InlineData("replay")]
+    [InlineData("replace")]
+    [InlineData("close")]
+    public async Task Pending_next_episode_cannot_interrupt_navigation(string action)
+    {
+        var pending = new TaskCompletionSource<object?>();
+        var core = new FakeCoreClient { Handler = (op, _, _) => op == "continueEpisode" ? pending.Task
+            : Task.FromResult<object?>(new PlaybackActionDto(null)) };
+        using var controller = new PlayerController(core);
+        controller.AttachForTesting(new FakeEngine(), 7);
+        var lookup = controller.NextEpisodeAsync("series", "first");
+        Assert.Null(await controller.NextEpisodeAsync("series", "first"));
+        switch (action)
+        {
+            case "seek": controller.Seek(10); break;
+            case "replay": controller.TogglePause(); break;
+            case "replace": controller.AttachForTesting(new FakeEngine(), 8); break;
+            case "close": controller.Dispose(); break;
+        }
+        pending.SetResult(new ContinueEpisodeDto(new EpisodeDto { Id = "next" }));
+        Assert.Null(await lookup);
+        Assert.Single(core.Calls, call => call.Op == "continueEpisode");
+    }
+
+    [Fact]
     public async Task Slow_reports_keep_latest_position_and_preserve_lifecycle_events()
     {
         var pending = new TaskCompletionSource<object?>();

@@ -310,7 +310,11 @@
     <string name="player_fill">Fill screen</string>
     <string name="player_fit">Fit video</string>
     <string name="player_pip">Picture-in-picture</string>
-    <string name="player_upscale">Anime4K 2×</string>
+    <string name="player_upscale">Anime4K</string>
+    <string name="player_upscale_standard">Anime4K 2×</string>
+    <string name="player_upscale_detail">2× · Detail</string>
+    <string name="player_upscale_sharp">2× · Sharpness</string>
+    <string name="player_upscale_four">Anime4K 4×</string>
     <string name="player_upscale_loading">Preparing Anime4K…</string>
     <string name="player_upscale_unavailable">Anime4K unavailable</string>
     <string name="player_quality">Video quality</string>

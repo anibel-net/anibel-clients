@@ -1,12 +1,11 @@
-//! Anime4K CNN 2× S. The core builds the same four convolutions for each
-//! graphics API. Hosts own their graphics context, decoded frames and clocks.
-//! Only the built-in model can become shader code. No media or remote input.
-use anibel_domain::error::{AnibelError, Result};
-use serde::Deserialize;
-use serde_json::{Value, json};
-use std::fmt::Write;
+//! Shared Anime4K models and GPU work order. Only bundled weights and a
+//! closed set of modes can produce programs. Video frames stay in the host.
+mod shader;
 
-const MODEL: &str = include_str!("cnn-2x-s-an.json");
+use anibel_domain::error::{AnibelError, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
 
 #[derive(Deserialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -18,125 +17,220 @@ enum Renderer {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Anime4K,
+    Detail,
+    Sharp,
+    #[serde(rename = "4x")]
+    Four,
+}
+
+#[derive(Deserialize)]
 struct Request {
     renderer: Renderer,
+    mode: Mode,
 }
 
 #[derive(Deserialize)]
 struct Layer {
+    #[serde(default)]
     weights: Vec<f32>,
+    #[serde(default)]
     bias: [f32; 4],
 }
 
 #[derive(Deserialize)]
 struct Model {
-    layers: Layers,
+    layers: HashMap<String, Layer>,
 }
 
-#[derive(Deserialize)]
-struct Layers {
-    conv2d_tf: Layer,
-    conv2d_1_tf: Layer,
-    conv2d_2_tf: Layer,
-    conv2d_last_tf: Layer,
-}
-
-pub(super) fn plan(args: &Value) -> Result<Value> {
-    let Request { renderer } = super::decode(args)?;
-    let model: Model = serde_json::from_str(MODEL).map_err(|_| invalid_model())?;
-    let (conv, shuffle, vertex) = match renderer {
-        Renderer::Metal => (
-            include_str!("conv.metal"),
-            include_str!("shuffle.metal"),
-            None,
-        ),
-        Renderer::Gl | Renderer::Gles => (
-            include_str!("conv.glsl"),
-            include_str!("shuffle.glsl"),
-            Some(gl_shader(renderer, include_str!("quad.glsl"))),
-        ),
-        Renderer::Direct2D => (
-            include_str!("conv.hlsl"),
-            include_str!("shuffle.hlsl"),
-            None,
-        ),
-    };
-    let mut passes = Vec::with_capacity(5);
-    let layers = model.layers;
-    for (index, layer) in [
-        layers.conv2d_tf,
-        layers.conv2d_1_tf,
-        layers.conv2d_2_tf,
-        layers.conv2d_last_tf,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let body = layer.convolution(index == 0, renderer == Renderer::Gles)?;
-        let pass = conv
-            .replace("FILTER", &body)
-            .replace("LAYER", &index.to_string());
-        passes.push(gl_shader(renderer, &pass));
+impl Model {
+    fn layer(&self, name: &str, plane: usize) -> Result<&Layer> {
+        let key = if plane == 0 {
+            name.to_owned()
+        } else {
+            format!("{name}{plane}")
+        };
+        self.layers.get(&key).ok_or_else(invalid_model)
     }
-    passes.push(gl_shader(renderer, shuffle));
-    // Two signed RGBA16F intermediate textures, reused on alternate passes.
-    // Bound their total size to ~32 MiB, plus one 2× RGBA8 output per frame.
-    Ok(json!({"maxWidth":1920,"maxHeight":1080,"passes":passes,"vertex":vertex}))
 }
 
 fn invalid_model() -> AnibelError {
     AnibelError::Internal("Invalid Anime4K weights".into())
 }
 
-fn gl_shader(renderer: Renderer, source: &str) -> String {
-    match renderer {
-        Renderer::Gl => format!("#version 330 core\n{source}"),
-        // Media3's texture origin is at the bottom left. GDK and Metal use
-        // top-first rows. Mirror both the kernel and the subpixel selection.
-        Renderer::Gles => format!(
-            "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n#define BOTTOM_UP\n{source}"
-        ),
-        _ => source.into(),
-    }
+#[derive(Serialize, Clone, Copy, PartialEq)]
+struct Surface {
+    scale: u8,
+    color: bool,
 }
 
-impl Layer {
-    fn convolution(&self, first: bool, bottom_up: bool) -> Result<String> {
-        // Weights are column-major. Each of the nine taps contributes one
-        // matrix for positive values and (after layer zero) one for negatives.
-        if self.weights.len() != if first { 144 } else { 288 } {
-            return Err(invalid_model());
+struct Pass {
+    inputs: Vec<usize>,
+    output: Surface,
+    shader: String,
+}
+
+struct Graph {
+    renderer: Renderer,
+    passes: Vec<Pass>,
+}
+
+pub(super) fn plan(args: &Value) -> Result<Value> {
+    let Request { renderer, mode } = super::decode(args)?;
+    let mut graph = Graph {
+        renderer,
+        passes: Vec::new(),
+    };
+    let start = if matches!(mode, Mode::Sharp) {
+        graph.stage(0, Network::Restore)?
+    } else {
+        0
+    };
+    let network = if matches!(mode, Mode::Anime4K) {
+        Network::Medium
+    } else {
+        Network::Large
+    };
+    let upscaled = graph.stage(start, network)?;
+    if matches!(mode, Mode::Four) {
+        graph.stage(upscaled, Network::Small)?;
+    }
+    Ok(graph.plan())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Network {
+    Small,
+    Medium,
+    Large,
+    Restore,
+}
+
+impl Graph {
+    fn scale(&self, id: usize) -> u8 {
+        if id == 0 {
+            1
+        } else {
+            self.passes[id - 1].output.scale
         }
-        let mut code = format!("V sum = {};\n", vector(&self.bias));
-        for tap in 0..9 {
-            let x = (tap / 3) as i32 - 1;
-            let y = (tap % 3) as i32 - 1;
-            let y = if bottom_up { -y } else { y };
-            writeln!(code, "    {{ V v = TAP({x}, {y});").unwrap();
-            if first {
-                code.push_str("      V p = v;\n");
+    }
+
+    fn add(&mut self, inputs: &[usize], color: bool, factor: u8, body: String) -> usize {
+        let output = Surface {
+            scale: self.scale(inputs[0]) * factor,
+            color,
+        };
+        let shader = self
+            .renderer
+            .shader(self.passes.len(), inputs.len(), factor, &body);
+        self.passes.push(Pass {
+            inputs: inputs.to_vec(),
+            output,
+            shader,
+        });
+        self.passes.len()
+    }
+
+    fn stage(&mut self, source: usize, network: Network) -> Result<usize> {
+        let (weights, projection) = match network {
+            Network::Small => (include_str!("cnn-2x-s-an.json"), ""),
+            Network::Medium => (include_str!("cnn-2x-m-an.json"), "conv2d_7_tf"),
+            Network::Large => (include_str!("cnn-2x-l-an.json"), "conv2d_last_tf"),
+            Network::Restore => (include_str!("cnn-restore-m-an.json"), "conv2d_out_tf"),
+        };
+        let model: Model = serde_json::from_str(weights).map_err(|_| invalid_model())?;
+        let planes = if network == Network::Large { 2 } else { 1 };
+        let depths = if network == Network::Small { 4 } else { 7 };
+        let channels = if network == Network::Restore { 1 } else { 3 };
+        let mut previous = vec![source];
+        let mut features = Vec::new();
+        let mut residual = Vec::new();
+        for depth in 0..depths {
+            let name = match depth {
+                0 => "conv2d_tf".into(),
+                3 if network == Network::Small => "conv2d_last_tf".into(),
+                _ => format!("conv2d_{depth}_tf"),
+            };
+            let mut next = Vec::new();
+            for plane in 0..planes {
+                let layer = model.layer(&name, plane)?;
+                let body = self.renderer.convolve(layer, previous.len(), depth == 0)?;
+                next.push(self.add(&previous, false, 1, body));
+            }
+            previous = next;
+            if network == Network::Small {
+                continue;
+            }
+            // Project every depth into the final RGB correction. Split L's
+            // fourteen planes into groups so each pass binds at most seven
+            // textures, including a previous partial sum when needed.
+            features.extend_from_slice(&previous);
+            if depth + 1 == depths || features.len() == 6 && planes == 2 {
+                let first_depth = depth + 1 - features.len() / planes;
+                let mut partials = Vec::new();
+                for channel in 0..channels {
+                    let layer = model.layer(projection, channel)?;
+                    let mut inputs = features.clone();
+                    inputs.extend(residual.get(channel));
+                    let body = self
+                        .renderer
+                        .project(layer, planes, first_depth, features.len())?;
+                    partials.push(self.add(&inputs, false, 1, body));
+                }
+                residual = partials;
+                features.clear();
+            }
+        }
+        if network == Network::Small {
+            residual = previous;
+        }
+        let mut inputs = vec![source];
+        inputs.extend(residual);
+        let restore = network == Network::Restore;
+        let body = self.renderer.combine(restore, network == Network::Small);
+        Ok(self.add(&inputs, true, if restore { 1 } else { 2 }, body))
+    }
+
+    fn plan(self) -> Value {
+        // Slot zero means the decoded frame for reads, the host display for
+        // writes. Reuse other textures only after their last consumer ran.
+        let count = self.passes.len();
+        let scale = self.scale(count);
+        let mut last_use = vec![0; count + 1];
+        for (step, pass) in self.passes.iter().enumerate() {
+            for &input in &pass.inputs {
+                last_use[input] = step;
+            }
+        }
+        let mut slots = vec![0];
+        let mut surfaces = Vec::new();
+        let mut busy_through = Vec::new();
+        let mut passes = Vec::new();
+        for (step, pass) in self.passes.into_iter().enumerate() {
+            let inputs: Vec<_> = pass.inputs.iter().map(|&id| slots[id]).collect();
+            let target = if step + 1 == count {
+                0
             } else {
-                code.push_str("      V p = max(v, 0.0), n = max(-v, 0.0);\n");
-            }
-            for (offset, part) in [(0, "p"), (9, "n")] {
-                if first && offset != 0 {
-                    break;
-                }
-                for (channel, suffix) in ["r", "g", "b", "a"].iter().enumerate() {
-                    let start = (tap + offset) * 16 + channel * 4;
-                    let column = &self.weights[start..start + 4];
-                    if column.iter().any(|weight| *weight != 0.0) {
-                        writeln!(code, "      sum += {part}.{suffix} * {};", vector(column))
-                            .unwrap();
-                    }
-                }
-            }
-            code.push_str("    }\n");
+                let slot = surfaces
+                    .iter()
+                    .enumerate()
+                    .position(|(i, s)| *s == pass.output && busy_through[i] < step)
+                    .unwrap_or_else(|| {
+                        surfaces.push(pass.output);
+                        busy_through.push(0);
+                        surfaces.len() - 1
+                    });
+                busy_through[slot] = last_use[step + 1];
+                slot + 1
+            };
+            slots.push(target);
+            passes.push(json!({"inputs":inputs,"target":target,"shader":pass.shader}));
         }
-        Ok(code)
+        let vertex = matches!(self.renderer, Renderer::Gl | Renderer::Gles)
+            .then(|| self.renderer.gl_shader(include_str!("quad.glsl")));
+        json!({"maxWidth":1920,"maxHeight":1080,"scale":scale,
+              "surfaces":surfaces,"passes":passes,"vertex":vertex})
     }
-}
-
-fn vector(v: &[f32]) -> String {
-    format!("V({:?}, {:?}, {:?}, {:?})", v[0], v[1], v[2], v[3])
 }

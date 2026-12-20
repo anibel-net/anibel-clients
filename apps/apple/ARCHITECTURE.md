@@ -510,12 +510,17 @@ profiles, certificates, passwords or a promise of an install with one tap.
 
 ## Optional video enhancement
 
-The session gets the five Anime4K programs and size limits from the Rust core.
-Metal compiles them on demand. The display link reads frames from the current
-AVPlayer item. The enhanced layer follows the video rectangle below the app's
-subtitle overlay. Switching quality detaches the old output. Stop, AirPlay,
-embedded captions or unsupported frames restore the AVKit path. The session
-keeps its clock, selected stream and history throughout.
+The session requests the selected Anime4K model from the Rust core. Metal
+compiles the programs on demand and reuses the textures assigned by the
+core. The display link reads frames from the current AVPlayer item. The
+enhanced layer follows the video rectangle below the app's subtitle overlay.
+A sustained GPU backlog reduces the selected mode. Switching quality
+detaches the old output. Stop, AirPlay and embedded captions restore AVKit.
+
+The player keeps one AVPlayer and window across consecutive episodes. Each
+item gets its own core session, asset, tracks and playback reports. Only an
+end notification for the active item can request the next episode. Closing
+cancels that request and drains reports. A seek cancels a pending change.
 
 ## Mac distribution and updates
 

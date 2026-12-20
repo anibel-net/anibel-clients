@@ -10,6 +10,7 @@ import UIKit
 /// enhanced layer only after we receive a frame for the current item.
 @MainActor
 final class EnhancedVideo {
+    var mode: UpscaleMode { filter.mode }
     private let filter: Anime4K
     private let cache: CVMetalTextureCache
     private weak var session: PlayerSession?
@@ -21,6 +22,7 @@ final class EnhancedVideo {
         kCVPixelBufferMetalCompatibilityKey as String: true
     ])
     private var inFlight = 0
+    private var lateFrames = 0
     private var lastTime: Double?
     private var missingSince: CFTimeInterval?
 
@@ -32,6 +34,7 @@ final class EnhancedVideo {
               let cache else { throw Anime4K.Failure.unavailable }
         self.cache = cache
         layer.device = filter.device
+        layer.maximumDrawableCount = 2
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = false
         layer.isHidden = true
@@ -64,6 +67,7 @@ final class EnhancedVideo {
         item?.remove(output)
         item = nil
         lastTime = nil
+        lateFrames = 0
         missingSince = nil
         layer.isHidden = true
     }
@@ -77,7 +81,7 @@ final class EnhancedVideo {
 
     @objc private func update(_ link: CADisplayLink) {
         guard let session, let parent = layer.superlayer else { stop(); return }
-        guard !session.player.isExternalPlaybackActive else { session.setUpscale(false); return }
+        guard !session.player.isExternalPlaybackActive else { session.setUpscale(.off); return }
         guard let current = session.player.currentItem else { detachItem(); return }
         if item !== current {
             detachItem()
@@ -90,11 +94,20 @@ final class EnhancedVideo {
         }
         let bounds = AVMakeRect(aspectRatio: session.presentationSize, insideRect: parent.bounds)
         if layer.frame != bounds { layer.frame = bounds }
-        guard inFlight < 2, current.status == .readyToPlay, !bounds.isEmpty else { return }
+        guard current.status == .readyToPlay, !bounds.isEmpty else { return }
         let time = session.player.rate == 0 ? current.currentTime() : output.itemTime(forHostTime: link.targetTimestamp)
         guard time.isNumeric else { return }
         // Never hold an old picture over a seek or a missing output.
         if let lastTime, abs(time.seconds - lastTime) > 0.5 { layer.isHidden = true }
+        // Avoid blocking the main thread on an occupied drawable. A sustained
+        // backlog is more important than a single slow frame during warm-up.
+        if inFlight >= 2 {
+            if output.hasNewPixelBuffer(forItemTime: time) {
+                lateFrames += 1
+                if lateFrames >= 8 { session.upscaleFailed(self) }
+            }
+            return
+        }
         guard output.hasNewPixelBuffer(forItemTime: time),
               let pixel = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) else {
             guard session.player.timeControlStatus == .playing else { missingSince = nil; return }
@@ -106,6 +119,7 @@ final class EnhancedVideo {
         missingSince = nil
         do {
             try show(pixel)
+            if inFlight == 1 { lateFrames = 0 }
             lastTime = time.seconds
         } catch {
             session.upscaleFailed(self)
@@ -130,7 +144,7 @@ final class EnhancedVideo {
         guard CVMetalTextureCacheCreateTextureFromImage(nil, cache, pixel, nil, .bgra8Unorm,
                                                         width, height, 0, &wrapped) == kCVReturnSuccess,
               let wrapped, let source = CVMetalTextureGetTexture(wrapped) else { throw Anime4K.Failure.frame }
-        let size = CGSize(width: width * 2, height: height * 2)
+        let size = CGSize(width: width * filter.scale, height: height * filter.scale)
         if layer.drawableSize != size { layer.drawableSize = size }
         guard let drawable = layer.nextDrawable() else { throw Anime4K.Failure.frame }
         let command = try filter.encode(source: source, target: drawable.texture)

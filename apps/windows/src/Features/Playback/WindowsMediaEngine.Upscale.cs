@@ -13,24 +13,25 @@ public sealed partial class WindowsMediaEngine
     private int _framePending;
     private bool _upscaleFailed;
 
+    internal UpscaleMode Enhancement => _filter?.Mode ?? UpscaleMode.Off;
     internal bool IsUpscaled => _filter is not null;
-    internal bool CanToggleUpscale => IsInitialized && _prepareUpscale.IsCompleted && _subtitle <= _subtitles.Tracks.Count;
-    internal string UpscaleLabel => _subtitle > _subtitles.Tracks.Count ? "Anime4K 2× · Без убудаваных субцітраў"
-        : _upscaleFailed ? "Anime4K 2× · Недаступна" : "Anime4K 2×";
+    internal bool CanSelectUpscale => IsInitialized && _prepareUpscale.IsCompleted && _subtitle <= _subtitles.Tracks.Count;
+    internal string UpscaleLabel => _subtitle > _subtitles.Tracks.Count ? "Anime4K · Без убудаваных субцітраў"
+        : _upscaleFailed ? "Anime4K · Недаступна" : "Anime4K";
 
-    internal Task SetUpscaleAsync(bool enabled)
+    internal Task SetUpscaleAsync(UpscaleMode mode)
     {
-        if (_disposed || !CanToggleUpscale || enabled == IsUpscaled) return Task.CompletedTask;
-        if (enabled) return _prepareUpscale = PrepareUpscaleAsync();
+        if (_disposed || !CanSelectUpscale || mode == Enhancement) return Task.CompletedTask;
         DisableUpscale();
-        return Task.CompletedTask;
+        if (mode == UpscaleMode.Off) return Task.CompletedTask;
+        return _prepareUpscale = PrepareUpscaleAsync(mode);
     }
 
-    private async Task PrepareUpscaleAsync()
+    private async Task PrepareUpscaleAsync(UpscaleMode mode)
     {
         try
         {
-            var filter = await Anime4K.LoadAsync(_core, _lifetime.Token);
+            var filter = await Anime4K.LoadAsync(_core, mode, _lifetime.Token);
             if (_disposed || _subtitle > _subtitles.Tracks.Count)
             {
                 filter.Dispose();

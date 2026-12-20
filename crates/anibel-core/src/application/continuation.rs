@@ -80,6 +80,11 @@ impl Continuation {
 impl Application {
     pub(super) async fn continue_episode(&self, args: &Value) -> Result<Value> {
         let id = arg(args, "mediaId")?;
+        if args.get("afterEpisodeId").is_some() {
+            let after = arg(args, "afterEpisodeId")?;
+            let rows = self.api.episodes_matrix(id).await?;
+            return Ok(json!({"episode":presentation_data::next_episode(&rows, after)}));
+        }
         // Import the prior Android selection once. Never overwrite newer core state.
         let key = format!("episode:{id}");
         let saved = self.continuation.values.lock().unwrap().get(&key).cloned();

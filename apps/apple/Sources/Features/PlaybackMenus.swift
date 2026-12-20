@@ -16,11 +16,18 @@ struct PlaybackMenus: View {
                 }
                 Divider()
             }
-            Toggle(session.upscaleLabel, isOn: Binding(get: { session.upscaleEnabled }, set: session.setUpscale))
-                .disabled(!session.canUpscale)
+            Menu {
+                Picker(session.upscaleLabel, selection: Binding(get: { session.upscaleMode }, set: session.setUpscale)) {
+                    ForEach(UpscaleMode.allCases, id: \.self) { mode in
+                        Text(mode.label).tag(mode).disabled(mode != .off && !session.canUpscale)
+                    }
+                }.pickerStyle(.inline)
+            } label: {
+                Label(session.upscaleLabel, systemImage: "sparkles")
+            }
         } label: {
             label("Якасць", symbol: session.upscaleEnabled ? "sparkles" : "gearshape")
-        }.accessibilityIdentifier("player-quality")
+        }.menuOrder(.fixed).accessibilityIdentifier("player-quality")
         if session.subtitleOptions.count > 1 {
             Menu {
                 if session.player.isExternalPlaybackActive, !session.opened.subtitlePaths.isEmpty {

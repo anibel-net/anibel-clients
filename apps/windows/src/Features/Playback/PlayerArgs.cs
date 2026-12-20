@@ -10,4 +10,5 @@ public sealed record PlayerArgs(
     string? EpisodeId,
     string? DownloadId = null,
     string? EpisodeType = null,
-    string? EnglishTitle = null);
+    string? EnglishTitle = null,
+    string? MediaId = null);

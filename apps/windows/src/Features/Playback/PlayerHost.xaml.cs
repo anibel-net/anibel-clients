@@ -106,7 +106,7 @@ public sealed partial class PlayerHost : UserControl
                 EmbedHost = EmbedSurface,
             };
             SetStatus(Strings.ResolvingSource);
-            opening = controller.StartAsync(args.Url, args.EpisodeId, surfaces, args.EpisodeType, args.DownloadId);
+            opening = controller.StartAsync(args.Url, args.EpisodeId, surfaces, args.EpisodeType, args.DownloadId, args.MediaId);
             _opening = opening;
             await opening;
         }
@@ -242,11 +242,30 @@ public sealed partial class PlayerHost : UserControl
         }
     }
 
-    private void OnEngineEnded()
+    private async void OnEngineEnded()
     {
         PlayPauseIcon.Symbol = Symbol.Play;
         MiniPlayIcon.Symbol = Symbol.Play;
         IsPausedChanged?.Invoke(this, true);
+        if (_controller is not { Engine: WindowsMediaEngine previous } controller ||
+            _lastArgs is not { MediaId: { } mediaId, EpisodeId: { } after, DownloadId: null } args) return;
+        try
+        {
+            var next = await controller.NextEpisodeAsync(mediaId, after);
+            if (next is null || string.IsNullOrWhiteSpace(next.Url) || !ReferenceEquals(previous, _controller?.Engine)
+                || !previous.IsPaused || !IsOpen) return;
+            var replacement = args with
+            {
+                Url = next.Url, EpisodeId = next.Id, EpisodeType = next.Type,
+                EpisodeLabel = Views.Converters.EpisodeDisplay.Number(next)
+            };
+            _settingsMenu?.Hide();
+            await PlayAsync(replacement);
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(previous, _controller?.Engine)) SetStatus(Ui.DisplayMessage(ex), error: true);
+        }
     }
 
     private void OnEnginePauseChanged(bool paused)

@@ -16,8 +16,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -28,11 +26,11 @@ import androidx.media3.ui.compose.material3.buttons.SeekBackButton
 import androidx.media3.ui.compose.material3.buttons.SeekForwardButton
 import androidx.media3.ui.compose.state.rememberProgressStateWithTickInterval
 
-private enum class PlayerMenu { Settings, Quality, Audio, Subtitles, Speed }
+private enum class PlayerMenu { Settings, Quality, Upscale, Audio, Subtitles, Speed }
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun MaterialPlayerControls(player: Player, upscale: AndroidPlaybackSession.Upscale, toggleUpscale: () -> Unit,
+internal fun MaterialPlayerControls(player: Player, upscale: AndroidPlaybackSession.Upscale, selectUpscale: (UpscaleMode) -> Unit,
     fillScreen: Boolean, onToggleFill: () -> Unit, onPip: (() -> Unit)?, onBack: () -> Unit, hide: () -> Unit, hold: (Boolean) -> Unit) {
     var menu by remember { mutableStateOf<PlayerMenu?>(null) }
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -81,12 +79,10 @@ internal fun MaterialPlayerControls(player: Player, upscale: AndroidPlaybackSess
                         }
                         DropdownMenu(menu == PlayerMenu.Settings, { menu = null }) {
                             DropdownMenuItem(text = { Text(ui(R.string.player_quality)) }, onClick = { menu = PlayerMenu.Quality })
-                            DropdownMenuItem(text = { Text(ui(upscale.label)) }, enabled = upscale.canToggle,
-                                modifier = Modifier.testTag("player_upscale").semantics {
-                                    toggleableState = ToggleableState(upscale == AndroidPlaybackSession.Upscale.On)
-                                },
-                                trailingIcon = { Checkbox(checked = upscale == AndroidPlaybackSession.Upscale.On, onCheckedChange = null) },
-                                onClick = { menu = null; toggleUpscale() })
+                            DropdownMenuItem(text = { Text(ui(R.string.player_upscale)) }, enabled = upscale.canSelect,
+                                modifier = Modifier.testTag("player_upscale"),
+                                trailingIcon = { Text(ui(if (upscale.canSelect) upscale.mode.label else upscale.label)) },
+                                onClick = { menu = PlayerMenu.Upscale })
                             DropdownMenuItem(text = { Text(ui(R.string.player_audio)) }, onClick = { menu = PlayerMenu.Audio })
                             DropdownMenuItem(text = { Text(ui(R.string.player_speed)) }, onClick = { menu = PlayerMenu.Speed })
                         }
@@ -127,6 +123,7 @@ internal fun MaterialPlayerControls(player: Player, upscale: AndroidPlaybackSess
     if (active != null && active != PlayerMenu.Settings) AlertDialog(onDismissRequest = { menu = null },
         title = { Text(ui(when (active) {
             PlayerMenu.Quality -> R.string.player_quality
+            PlayerMenu.Upscale -> R.string.player_upscale
             PlayerMenu.Audio -> R.string.player_audio
             PlayerMenu.Subtitles -> R.string.choice_sub
             else -> R.string.player_speed
@@ -159,6 +156,8 @@ internal fun MaterialPlayerControls(player: Player, upscale: AndroidPlaybackSess
                                 menu = null
                             }
                         }
+                } else if (active == PlayerMenu.Upscale) UpscaleMode.entries.forEach { mode ->
+                    PlayerOption(ui(mode.label), upscale.mode == mode) { selectUpscale(mode); menu = null }
                 } else if (active == PlayerMenu.Speed) listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
                     PlayerOption("${value}×", speed == value) { player.setPlaybackSpeed(value); menu = null }
                 } else {

@@ -187,13 +187,45 @@ pub(super) fn media_kind(kind: &str) -> Result<Value> {
     };
     Ok(json!({"content":source,"marks":["notselected",progress,done,"dropped","planned"]}))
 }
-pub(super) fn episodes(mut rows: Vec<Episode>, selected: &str, resource: Option<i64>) -> Value {
-    rows.retain(|e| e.url.as_ref().is_some_and(|u| !u.trim().is_empty()));
-    let kind = |e: &Episode| match e.r#type.as_deref().map(str::to_lowercase).as_deref() {
-        Some("dub") => "dub",
-        Some("sub") => "sub",
+fn kind(episode: &Episode) -> &'static str {
+    match episode.r#type.as_deref() {
+        Some(s) if s.eq_ignore_ascii_case("dub") => "dub",
+        Some(s) if s.eq_ignore_ascii_case("sub") => "sub",
         _ => "other",
-    };
+    }
+}
+fn playable(episode: &Episode) -> bool {
+    episode.url.as_ref().is_some_and(|u| !u.trim().is_empty())
+}
+pub(super) fn next_episode<'a>(rows: &'a [Episode], after: &str) -> Option<&'a Episode> {
+    let current = rows.iter().find(|row| row.id == after)?;
+    let track = kind(current);
+    if track == "other" || !current.episode.is_finite() {
+        return None;
+    }
+    // A single file can cover a range. Alternate sources for the same
+    // episode must never form a loop or change a dub into subtitles.
+    let end = current
+        .end_episode
+        .unwrap_or(current.episode)
+        .max(current.episode);
+    rows.iter()
+        .filter(|row| {
+            row.episode.is_finite()
+                && row.episode > end
+                && !row.id.is_empty()
+                && row.id != after
+                && kind(row) == track
+                && playable(row)
+        })
+        .min_by(|a, b| {
+            a.episode.total_cmp(&b.episode).then_with(|| {
+                (a.resource != current.resource).cmp(&(b.resource != current.resource))
+            })
+        })
+}
+pub(super) fn episodes(mut rows: Vec<Episode>, selected: &str, resource: Option<i64>) -> Value {
+    rows.retain(playable);
     let kinds: Vec<_> = ["dub", "sub", "other"]
         .into_iter()
         .filter(|k| rows.iter().any(|e| kind(e) == *k))
@@ -257,6 +289,37 @@ pub(super) fn page_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn next_episode_follows_the_same_track_and_skips_duplicates_and_ranges() {
+        let rows = [
+            ("end", 9., "dub", 2),
+            ("also", 7.5, "dub", 1),
+            ("sub", 7., "sub", 1),
+            ("covered", 6., "dub", 2),
+            ("current", 5., "dub", 2),
+            ("copy", 5., "dub", 1),
+            ("next", 7.5, "dub", 2),
+            ("later", 8., "dub", 1),
+            ("missing", 7., "dub", 2),
+        ]
+        .map(|(id, episode, track, resource)| Episode {
+            id: id.into(),
+            episode,
+            resource: Some(resource),
+            r#type: Some(track.into()),
+            end_episode: (id == "current").then_some(6.),
+            url: Some(if id == "missing" { " " } else { "source" }.into()),
+            ..Default::default()
+        });
+        let next = |id| next_episode(&rows, id).map(|row| row.id.as_str());
+        assert_eq!(next("current"), Some("next"));
+        assert_eq!(next("also"), Some("later"));
+        assert_eq!(next("next"), Some("later"));
+        assert_eq!(next("later"), Some("end"));
+        assert_eq!(next("end"), None);
+        assert_eq!(next("sub"), None);
+        assert_eq!(next("absent"), None);
+    }
     #[test]
     fn paging_and_reader_navigation_are_bounded() {
         assert_eq!(page_cursor(60, 20, 20, Some(80)).unwrap(), (80, false));

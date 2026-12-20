@@ -59,15 +59,21 @@ Shared application rules remain in the Rust core. See
 
 ## Optional video enhancement
 
-In player settings on a phone or tablet, select **Anime4K 2×**. Android TV
-has the same switch in the transport bar. The filter starts off each time.
-The first enable prepares Media3's effect pipeline on the same player and
-can briefly interrupt the picture. Turning it off removes the shaders.
-Media3 keeps the video pipeline until the player closes.
+In player settings on a phone or tablet, select **Anime4K**. Android TV
+has the same menu in the transport bar. Choose standard 2×, 2× Detail,
+2× Sharpness or 4×. The first enable prepares Media3's effects on the
+same player and can briefly interrupt the picture. Turning it off removes
+the shaders. Media3 keeps the video pipeline until the player closes.
 
-Processing needs OpenGL ES 3 and RGBA16F render targets. The switch is for
+Processing needs OpenGL ES 3 and RGBA16F render targets. It supports
 unprotected SDR video up to 1920 × 1080. The libass overlay stays separate.
-The local tests cover both layouts and use the shared pixel fixture.
+Higher modes consume more power and memory. The local tests cover both
+layouts and use the shared pixel fixture.
+
+Native series playback continues on the same subtitle or dub track. The
+screen closes the previous player and subtitle resources before starting
+the next episode. The selected mode carries over. Standalone downloads and
+embedded web players have no automatic next episode.
 
 ## Build
 

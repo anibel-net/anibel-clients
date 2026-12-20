@@ -47,7 +47,7 @@ internal sealed class PlayerSettingsMenu(Func<PlayerController?> current, Func<V
                         await App.Services.GetRequiredService<DownloadService>().EnqueueEpisode(new EpisodeDownloadRequest
                         {
                             EpisodeId = args.EpisodeId, EpisodeUrl = args.Url,
-                            MediaId = "", MediaType = args.MediaType, Slug = args.Slug,
+                            MediaId = args.MediaId ?? "", MediaType = args.MediaType, Slug = args.Slug,
                             Title = args.TitleLabel, EpisodeLabel = args.EpisodeLabel,
                             EpisodeType = args.EpisodeType
                         });
@@ -74,20 +74,26 @@ internal sealed class PlayerSettingsMenu(Func<PlayerController?> current, Func<V
                 new[] { (0L, "Выключаны") }.Concat(engine.ReadSubtitleTracks()
                     .Select(t => (t.Id, TrackLabel(t.Id, t.Title, t.Lang)))),
                 engine.SubTrack, engine.SetSubTrack);
-            var enhance = new ToggleMenuFlyoutItem
+            var enhancement = new MenuFlyoutSubItem { Text = engine.UpscaleLabel, IsEnabled = engine.CanSelectUpscale };
+            foreach (var (mode, label) in new[]
             {
-                Text = engine.UpscaleLabel,
-                IsChecked = engine.IsUpscaled,
-                IsEnabled = engine.CanToggleUpscale
-            };
-            enhance.Click += async (_, _) =>
+                (UpscaleMode.Off, "Выключана"), (UpscaleMode.Anime4K, "Anime4K 2×"),
+                (UpscaleMode.Detail, "2× · Дэталі"), (UpscaleMode.Sharp, "2× · Рэзкасць"),
+                (UpscaleMode.Four, "Anime4K 4×")
+            })
             {
-                if (!ReferenceEquals(engine, current()?.Engine)) return;
-                await engine.SetUpscaleAsync(enhance.IsChecked);
-                if (ReferenceEquals(engine, current()?.Engine) && enhance.IsChecked && !engine.IsUpscaled)
-                    notice(engine.UpscaleLabel, true);
-            };
-            menu.Items.Add(enhance);
+                var option = new MenuFlyoutItem { Text = label, Icon = engine.Enhancement == mode ? new SymbolIcon(Symbol.Accept) : null };
+                option.Click += async (_, _) =>
+                {
+                    menu.Hide();
+                    if (!ReferenceEquals(engine, current()?.Engine)) return;
+                    await engine.SetUpscaleAsync(mode);
+                    if (ReferenceEquals(engine, current()?.Engine) && mode != engine.Enhancement)
+                        notice(engine.UpscaleLabel, true);
+                };
+                enhancement.Items.Add(option);
+            }
+            menu.Items.Add(enhancement);
             var currentQuality = qualities.Choices.FirstOrDefault(q => q.Selected)?.Label ?? "Аўта";
             var qualityMenu = new MenuFlyoutSubItem { Text = $"Якасць відэа · {currentQuality}" };
             menu.Items.Add(qualityMenu);
