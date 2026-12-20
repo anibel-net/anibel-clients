@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using System.Text;
 using Anibel.App.Core;
 using Microsoft.Graphics.Canvas;
@@ -12,7 +13,7 @@ using Windows.Media.Playback;
 namespace Anibel.App.Playback;
 
 /// <summary>Five Direct2D passes. The player, intermediate surfaces and XAML output share one device.</summary>
-internal sealed class Anime4K : IDisposable
+internal sealed partial class Anime4K : IDisposable
 {
     private sealed record Plan(uint MaxWidth, uint MaxHeight, string[] Passes);
 
@@ -135,30 +136,41 @@ internal sealed class Anime4K : IDisposable
     }
 
     // The only input is HLSL built from weights bundled in the local core.
-    [ComImport, Guid("8BA5FB08-5195-40E2-AC58-0D989C3A0102"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ID3DBlob
+    // Compile the COM wrapper with the app so it also works in trimmed releases.
+    [GeneratedComInterface(Options = ComInterfaceOptions.ComObjectWrapper)]
+    [Guid("8BA5FB08-5195-40E2-AC58-0D989C3A0102")]
+    internal partial interface ID3DBlob
     {
         [PreserveSig] IntPtr GetBufferPointer();
         [PreserveSig] nuint GetBufferSize();
     }
 
-    [DllImport("d3dcompiler_47.dll", ExactSpelling = true, CharSet = CharSet.Ansi)]
+    [LibraryImport("d3dcompiler_47.dll", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int D3DCompile(byte[] data, nuint length, IntPtr name, IntPtr defines,
-        IntPtr include, string entry, string target, uint options, uint flags, out ID3DBlob? code, IntPtr errors);
+    private static partial int D3DCompile(ReadOnlySpan<byte> data, nuint length, IntPtr name, IntPtr defines,
+        IntPtr include, string entry, string target, uint options, uint flags,
+        [MarshalUsing(typeof(UniqueComInterfaceMarshaller<ID3DBlob>))] out ID3DBlob? code,
+        [MarshalUsing(typeof(UniqueComInterfaceMarshaller<ID3DBlob>))] out ID3DBlob? errors);
 
     private static byte[] Compile(string pass)
     {
         var data = Encoding.UTF8.GetBytes(pass);
         int result = D3DCompile(data, (nuint)data.Length, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
-            "main", "ps_4_0", 0, 0, out var code, IntPtr.Zero);
+            "main", "ps_4_0", 0, 0, out var code, out var errors);
         try
         {
+            if (result < 0 && errors is not null)
+                throw new COMException(Marshal.PtrToStringUTF8(errors.GetBufferPointer(), checked((int)errors.GetBufferSize())).TrimEnd('\0'), result);
             Marshal.ThrowExceptionForHR(result);
             var bytes = new byte[checked((int)code!.GetBufferSize())];
             Marshal.Copy(code.GetBufferPointer(), bytes, 0, bytes.Length);
             return bytes;
         }
-        finally { if (code is not null) Marshal.ReleaseComObject(code); }
+        finally
+        {
+            static void Release(object? blob) => (blob as ComObject)?.FinalRelease();
+            Release(code);
+            Release(errors);
+        }
     }
 }

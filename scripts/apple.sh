@@ -69,12 +69,16 @@ case "$action" in
         packages="$staging/packages"
         mkdir "$packages"
         if [[ "$platform" == macos ]]; then
-            # Each thin Mach-O keeps the signature of its original slice.
+            # Copy the resources normally, then extract the signed slice explicitly.
+            executable="$(plutil -extract CFBundleExecutable raw "$info")"
+            [[ -n "$executable" && "$executable" != */* ]] || { echo 'Invalid executable name' >&2; exit 1; }
+            binary="Contents/MacOS/$executable"
             for arch in arm64 x86_64; do
                 dir="$staging/$arch"
                 disk="$packages/$name-$version-macOS-$arch.dmg"
                 archive="$packages/$name-$version-macOS-$arch.zip"
-                ditto --arch "$arch" "$app" "$dir/disk/$bundle"
+                ditto "$app" "$dir/disk/$bundle"
+                xcrun lipo "$app/$binary" -thin "$arch" -output "$dir/disk/$bundle/$binary"
                 ln -s /Applications "$dir/disk/Applications"
                 hdiutil create -quiet -volname "$name" -srcfolder "$dir/disk" -format UDZO "$disk"
                 hdiutil verify -quiet "$disk"
@@ -82,9 +86,9 @@ case "$action" in
                 ditto -x -k "$archive" "$dir/check"
                 checked="$dir/check/$bundle"
                 codesign --verify --deep --strict "$checked"
-                executable="$(plutil -extract CFBundleExecutable raw "$checked/Contents/Info.plist")"
-                [[ "$(xcrun lipo -archs "$checked/Contents/MacOS/$executable")" == "$arch" ]] ||
-                    { echo "Unexpected architecture for $arch" >&2; exit 1; }
+                actual="$(xcrun lipo -archs "$checked/$binary")"
+                [[ "$actual" =~ ^[[:space:]]*"$arch"[[:space:]]*$ ]] ||
+                    { echo "Expected $arch, found $actual" >&2; exit 1; }
             done
         else
             mkdir -p "$staging/Payload"

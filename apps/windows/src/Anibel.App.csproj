@@ -18,6 +18,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>preview</LangVersion>
+    <!-- Required by the .NET interop compiler for the Direct3D shader API. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Unpackaged and self-contained. Release installers use Velopack. -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
