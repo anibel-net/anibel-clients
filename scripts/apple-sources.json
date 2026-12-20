@@ -1,0 +1,30 @@
+{
+  "mpvkit/libass-build": [
+    "e08eb5bb3be5137e845f781dc9477d1843f23261",
+    "4004da6138c3f1e65634143d063710098cf1519618362497fd179cde44ebf05e"
+  ],
+  "mpvkit/BuildShared": [
+    "f5a360068961fc837b92b4fe2cb7f6ab0ee862cd",
+    "fa14a13ccda7624c380a0819736e3f971bf2a48829fde833a4201e5675ec0774"
+  ],
+  "fribidi/fribidi": [
+    "68162babff4f39c4e2dc164a5e825af93bda9983",
+    "fa34a057a414c85f7e1f3c0fd717bc93d74d370ed474ef2feca90868b4938f72"
+  ],
+  "libass/libass": [
+    "4a05d8127f525943ebf45fdc6497c9e665947f0d",
+    "3546ecc8748c62e100a9dd18e52ea2d17d7facedf89cfcad97000ad60b1bce2b"
+  ],
+  "adah1972/libunibreak": [
+    "304585d8e2d63187507368d612c3d5fff1486368",
+    "bb39d83139073d4f927e9e41633556df87db0b937179ee6687ed52320387a02d"
+  ],
+  "harfbuzz/harfbuzz": [
+    "b0ffab42d473eb380ad0fcf42730e0f1868cbc97",
+    "f1b3ded79afb04296a328d1a2049484717321d786a138b56e301b75300b48c1a"
+  ],
+  "freetype/freetype": [
+    "0a0221a1347e2f1e07c395263540026e9a0aa7c7",
+    "11cd478953fc1d382f20a233b8e2aed6c31b47cbf0568c4bdb3334bcc1550698"
+  ]
+}

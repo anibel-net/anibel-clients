@@ -43,6 +43,26 @@ enum CatalogFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+struct LocalizationCredit: Identifiable, Hashable, Sendable {
+    let name: String
+    let role: CatalogFilter
+    var id: String { role.rawValue + ":" + name }
+}
+
+extension MediaDetail {
+    var credits: [LocalizationCredit] {
+        let groups: [(CatalogFilter, [String]?)] = [
+            (.translators, translators), (.editors, editors), (.dubbers, dubbers),
+            (.audioEngineers, audioEngineers), (.programmers, programmers),
+            (.typpers, typpers), (.cleanners, cleanners)
+        ]
+        var seen = Set<LocalizationCredit>()
+        return groups.flatMap { role, names in
+            (names ?? []).filter { !$0.isEmpty }.map { LocalizationCredit(name: $0, role: role) }
+        }.filter { seen.insert($0).inserted }
+    }
+}
+
 struct CatalogFiltersSheet: View {
     let kind: CatalogKind
     @Binding var selection: [CatalogFilter: Set<String>]

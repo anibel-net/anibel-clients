@@ -97,6 +97,140 @@ import XCTest
         XCTAssertEqual(filters.label, "Фільтры (2)")
     }
 
+    func testTVCatalogAutomaticPaging() {
+        let app = openTVPage(.catalog)
+        let remote = XCUIRemote.shared
+        assertFocused(app.buttons["poster-anime:media-0::0"].firstMatch)
+        let second = app.buttons["poster-anime:media-1::0"].firstMatch
+        let third = app.buttons["poster-anime:media-2::0"].firstMatch
+        capture("TV Poster sizes")
+        XCTAssertEqual(app.buttons["poster-anime:media-0::0"].firstMatch.frame.width, second.frame.width, accuracy: 1)
+        XCTAssertEqual(second.frame.width, third.frame.width, accuracy: 1)
+        XCTAssertEqual(second.frame.height, third.frame.height, accuracy: 1)
+        XCTAssertEqual(second.frame.width / second.frame.height, 2.0 / 3.0, accuracy: 0.02)
+        for index in 1...6 {
+            remote.press(.down)
+            assertFocused(app.buttons["poster-anime:media-\(index * 5)::0"].firstMatch)
+        }
+        XCTAssertFalse(app.buttons["Паказаць яшчэ"].exists)
+        capture("TV Auto page")
+    }
+
+    func testTVLongInformationAndCredit() {
+        let app = openTVPage(.catalog)
+        let remote = XCUIRemote.shared
+        assertFocused(app.buttons["poster-anime:media-0::0"].firstMatch)
+        remote.press(.right)
+        remote.press(.select)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        remote.press(.right)
+        remote.press(.right)
+        assertFocused(app.buttons["detail-information"])
+        remote.press(.select)
+        let role = app.buttons["credit-dubbers:Актор"].firstMatch
+        XCTAssertTrue(role.waitForExistence(timeout: 6))
+        capture("TV Long information")
+        for _ in 0..<26 {
+            if role.hasFocus { break }
+            remote.press(.down)
+        }
+        assertFocused(role)
+        capture("TV Credits")
+        remote.press(.select)
+        assertFocused(app.buttons["poster-anime:media-1::0"].firstMatch)
+        XCTAssertFalse(app.buttons["poster-anime:media-0::0"].firstMatch.exists)
+        capture("TV Dubber catalog")
+    }
+
+    func testTVCommentsAndGuestRating() {
+        let app = openTVPage(.catalog)
+        let remote = XCUIRemote.shared
+        assertFocused(app.buttons["poster-anime:media-0::0"].firstMatch)
+        remote.press(.select)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        capture("TV Social actions")
+        for _ in 0..<3 { remote.press(.right) }
+        assertFocused(app.buttons["title-comments"])
+        remote.press(.select)
+        assertFocused(app.buttons["comment-login"].firstMatch)
+        XCTAssertTrue(app.staticTexts["Дзякуй за пераклад!"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Чакаем працяг."].firstMatch.waitForExistence(timeout: 5))
+        capture("TV Comment thread")
+        for _ in 0..<26 { remote.press(.down) }
+        let last = app.staticTexts["Каментар 25"].firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertLessThan(last.frame.midY, app.frame.maxY)
+        capture("TV Reading comments")
+        remote.press(.menu)
+        assertFocused(app.buttons["title-comments"])
+        remote.press(.right)
+        assertFocused(app.buttons["title-rating"])
+        remote.press(.select)
+        assertFocused(app.textFields["login-username"])
+    }
+
+    func testTVAccountRatingAndReply() {
+        let app = openTVPage(.catalog)
+        let remote = XCUIRemote.shared
+        let keyboard = app.keyboards.firstMatch
+        func enterOneLetter() {
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            remote.press(.select)
+            for _ in 0..<3 { remote.press(.down) }
+            remote.press(.select)
+        }
+        assertFocused(app.buttons["poster-anime:media-0::0"].firstMatch)
+        remote.press(.select)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        for _ in 0..<4 { remote.press(.right) }
+        let rating = app.buttons["title-rating"].firstMatch
+        assertFocused(rating)
+        remote.press(.select)
+        assertFocused(app.textFields["login-username"])
+        remote.press(.select)
+        enterOneLetter()
+        if !keyboard.exists {
+            if !app.secureTextFields["login-password"].hasFocus { remote.press(.down) }
+            remote.press(.select)
+        }
+        enterOneLetter()
+        let signIn = app.buttons["Увайсці"].firstMatch
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        for _ in 0..<2 where !signIn.hasFocus { remote.press(.down) }
+        assertFocused(signIn)
+        remote.press(.select)
+        XCTAssertTrue(rating.waitForExistence(timeout: 6))
+        capture("TV Signed in")
+        let menu = rating.otherElements.firstMatch
+        for _ in 0..<5 where !menu.hasFocus { remote.press(.right) }
+        assertFocused(menu)
+        remote.press(.select)
+        capture("TV Rating menu")
+        remote.press(.down)
+        remote.press(.select)
+        XCTAssertTrue(rating.staticTexts["9 / 10"].waitForExistence(timeout: 6))
+        remote.press(.left)
+        assertFocused(app.buttons["title-comments"])
+        remote.press(.select)
+        assertFocused(app.buttons["comment-new"])
+        remote.press(.down)
+        remote.press(.down)
+        assertFocused(app.buttons["reply-1"].firstMatch)
+        remote.press(.select)
+        assertFocused(app.textFields["comment-input"].firstMatch)
+        capture("TV Reply")
+        remote.press(.select)
+        enterOneLetter()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        remote.press(.down)
+        let send = app.buttons["comment-send"]
+        if !send.hasFocus { remote.press(.right) }
+        assertFocused(send)
+        remote.press(.select)
+        XCTAssertTrue(send.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["comment-new"].waitForExistence(timeout: 5))
+    }
+
     func testTVSettingsAndSignIn() {
         let app = openTVPage(.settings)
         let remote = XCUIRemote.shared
@@ -351,9 +485,9 @@ import XCTest
         remote.press(.right)
         assertFocused(player.cells["Якасць"])
         remote.press(.select)
-        let low = app.cells["Да 180p"].firstMatch
+        let low = app.cells["180p"].firstMatch
         XCTAssertTrue(low.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.cells["Да 360p"].firstMatch.exists)
+        XCTAssertTrue(app.cells["360p"].firstMatch.exists)
         remote.press(.down)
         remote.press(.down)
         remote.press(.select)
@@ -415,9 +549,9 @@ import XCTest
         }
         let quality = app.buttons["player-quality"]
         quality.tap()
-        let limit = app.buttons["Да 180p"].firstMatch
+        let limit = app.buttons["180p"].firstMatch
         XCTAssertTrue(limit.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Да 360p"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["360p"].firstMatch.exists)
         limit.tap()
         XCTAssertTrue(limit.waitForNonExistence(timeout: 5))
         quality.tap()
@@ -427,6 +561,98 @@ import XCTest
         XCTAssertTrue(limit.waitForNonExistence(timeout: 5))
         app.buttons["Закрыць"].tap()
         XCTAssertTrue(play.waitForExistence(timeout: 5))
+    }
+
+    func testPhoneCommentsAndGuestRating() {
+        let app = launchFixture()
+        app.buttons["featured-open"].firstMatch.tap()
+        let rating = app.buttons["title-rating"].firstMatch
+        XCTAssertTrue(rating.waitForExistence(timeout: 8))
+        capture("Phone Social actions")
+        rating.tap()
+        XCTAssertTrue(app.secureTextFields["Пароль"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Закрыць"].tap()
+        let comments = app.buttons["title-comments"].firstMatch
+        XCTAssertTrue(comments.waitForExistence(timeout: 6))
+        if !comments.isHittable { app.swipeUp() }
+        comments.tap()
+        XCTAssertTrue(app.buttons["comment-login"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Чакаем працяг."].firstMatch.waitForExistence(timeout: 5))
+        capture("Phone Comment thread")
+    }
+
+    func testPhoneRatingAndComment() {
+        let app = launchFixture()
+        app.buttons["featured-open"].firstMatch.tap()
+        let rating = app.buttons["title-rating"].firstMatch
+        XCTAssertTrue(rating.waitForExistence(timeout: 8))
+        rating.tap()
+        let username = app.textFields["Імя карыстальніка"].firstMatch
+        XCTAssertTrue(username.waitForExistence(timeout: 5))
+        username.tap()
+        username.typeText("viewer")
+        let password = app.secureTextFields["Пароль"].firstMatch
+        password.tap()
+        password.typeText("fixture")
+        app.buttons["Увайсці"].firstMatch.tap()
+        if app.buttons["Закрыць"].firstMatch.waitForExistence(timeout: 2) {
+            app.buttons["Закрыць"].firstMatch.tap()
+        }
+        XCTAssertTrue(rating.waitForExistence(timeout: 6))
+        rating.tap()
+        let score = app.buttons["rate-9"].firstMatch
+        XCTAssertTrue(score.waitForExistence(timeout: 5))
+        capture("Phone Rating menu")
+        score.tap()
+        XCTAssertTrue(rating.wait(for: \.label, toEqual: "9 / 10", timeout: 5))
+        let comments = app.buttons["title-comments"].firstMatch
+        if !comments.isHittable { app.swipeUp() }
+        comments.tap()
+        let reply = app.buttons["reply-1"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        let text = app.textFields["comment-input"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        text.tap()
+        text.typeText("Thank you")
+        capture("Phone Reply")
+        app.buttons["comment-send"].firstMatch.tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+    }
+
+    func testPhoneCreditsAndAutomaticPaging() {
+        let app = launchFixture()
+        app.buttons["featured-open"].firstMatch.tap()
+        let info = app.buttons["detail-summary"]
+        XCTAssertTrue(info.waitForExistence(timeout: 8))
+        info.tap()
+        let credit = app.buttons["credit-translators:Перакладчык"].firstMatch
+        XCTAssertTrue(credit.waitForExistence(timeout: 5))
+        for _ in 0..<4 {
+            if credit.isHittable { break }
+            app.swipeUp()
+        }
+        capture("Phone translation credits")
+        credit.tap()
+        let filters = app.buttons["catalog-filters"]
+        XCTAssertTrue(filters.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Горад пасля дажджу"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["Далёкі бераг"].firstMatch.exists)
+        capture("Phone translator catalog")
+        back(app)
+        back(app)
+        app.buttons["Каталог"].tap()
+        XCTAssertTrue(app.staticTexts["Горад пасля дажджу"].firstMatch.waitForExistence(timeout: 6))
+        capture("Phone catalog page one")
+        let last = app.staticTexts["Тайтл 32"].firstMatch
+        for _ in 0..<16 {
+            if last.exists && last.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertFalse(app.buttons["Паказаць яшчэ"].exists)
+        capture("Phone last page")
     }
 
     func testBrowseAndSearch() {

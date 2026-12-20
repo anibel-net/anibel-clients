@@ -52,11 +52,10 @@ private struct TVUpdateRow: View {
                         }
                     }
                     .onChange(of: focused) { _, id in
-                        guard let id, page.hasMore, page.docs.suffix(3).contains(where: { $0.id == id }) else { return }
-                        Task { await browser.loadMore(page, using: model) }
+                        if let id { browser.approachEnd(id, in: page, distance: 3, using: model) }
                     }
                     if let error = browser.moreError {
-                        Button(error) { Task { await browser.loadMore(page, using: model) } }
+                        Button(error) { browser.loadMore(page, using: model) }
                     }
                 }
             }

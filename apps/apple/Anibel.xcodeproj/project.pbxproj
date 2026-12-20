@@ -54,8 +54,8 @@
   C00000000000000000000016 = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = auto; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator appletvos appletvsimulator"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TVOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = "1,2,3"; SWIFT_VERSION = 6.0; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = net.anibel.apple.uitests; PRODUCT_NAME = AnibelUITests; CODE_SIGN_STYLE = Automatic; TEST_TARGET_NAME = Anibel; }; name = Debug; };
   C00000000000000000000017 = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = auto; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator appletvos appletvsimulator"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TVOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = "1,2,3"; SWIFT_VERSION = 6.0; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = net.anibel.apple.uitests; PRODUCT_NAME = AnibelUITests; CODE_SIGN_STYLE = Automatic; TEST_TARGET_NAME = Anibel; }; name = Release; };
   C00000000000000000000018 = { isa = PBXTargetDependency; target = A00000000000000000000005; targetProxy = B00000000000000000000019; };
-  D00000000000000000000003 = { isa = PBXGroup; path = TopShelf; sourceTree = "<group>"; children = (D00000000000000000000008, D00000000000000000000012); };
-  D00000000000000000000005 = { isa = PBXNativeTarget; buildConfigurationList = D00000000000000000000011; buildPhases = (D00000000000000000000013, D00000000000000000000014); buildRules = (); dependencies = (E00000000000000000000020); name = TopShelf; productName = TopShelf; productReference = D00000000000000000000010; productType = "com.apple.product-type.app-extension"; };
+  D00000000000000000000003 = { isa = PBXGroup; path = TopShelf; sourceTree = "<group>"; children = (D00000000000000000000008, D00000000000000000000012, D00000000000000000000045, D00000000000000000000046); };
+  D00000000000000000000005 = { isa = PBXNativeTarget; buildConfigurationList = D00000000000000000000011; buildPhases = (D00000000000000000000013, D00000000000000000000014, D00000000000000000000015); buildRules = (); dependencies = (E00000000000000000000020); name = TopShelf; productName = TopShelf; productReference = D00000000000000000000010; productType = "com.apple.product-type.app-extension"; };
   D00000000000000000000008 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentProvider.swift; sourceTree = "<group>"; };
   D00000000000000000000009 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/TopShelf.xcconfig; sourceTree = "<group>"; };
   D00000000000000000000010 = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -63,6 +63,7 @@
   D00000000000000000000012 = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
   D00000000000000000000013 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D00000000000000000000030, D00000000000000000000031, D00000000000000000000032, D00000000000000000000033, D00000000000000000000034); runOnlyForDeploymentPostprocessing = 0; };
   D00000000000000000000014 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  D00000000000000000000015 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (D00000000000000000000035, D00000000000000000000036); runOnlyForDeploymentPostprocessing = 0; };
   D00000000000000000000016 = { isa = XCBuildConfiguration; baseConfigurationReference = D00000000000000000000009; buildSettings = { SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG"; }; name = Debug; };
   D00000000000000000000017 = { isa = XCBuildConfiguration; baseConfigurationReference = D00000000000000000000009; buildSettings = {}; name = Release; };
   D00000000000000000000018 = { isa = PBXTargetDependency; platformFilters = (tvos, ); target = D00000000000000000000005; targetProxy = D00000000000000000000019; };
@@ -74,6 +75,10 @@
   D00000000000000000000032 = { isa = PBXBuildFile; fileRef = D00000000000000000000042; };
   D00000000000000000000033 = { isa = PBXBuildFile; fileRef = D00000000000000000000043; };
   D00000000000000000000034 = { isa = PBXBuildFile; fileRef = D00000000000000000000044; };
+  D00000000000000000000035 = { isa = PBXBuildFile; fileRef = D00000000000000000000045; };
+  D00000000000000000000036 = { isa = PBXBuildFile; fileRef = D00000000000000000000046; };
+  D00000000000000000000045 = { isa = PBXFileReference; lastKnownFileType = image.png; path = Sources/Assets.xcassets/AppIconTV.brandassets/TopShelfWide.imageset/2320x720.png; sourceTree = SOURCE_ROOT; };
+  D00000000000000000000046 = { isa = PBXFileReference; lastKnownFileType = image.png; path = Sources/Assets.xcassets/AppIconTV.brandassets/TopShelfWide.imageset/4640x1440.png; sourceTree = SOURCE_ROOT; };
   D00000000000000000000041 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Core/CoreClient.swift; sourceTree = SOURCE_ROOT; };
   D00000000000000000000042 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Core/Models.swift; sourceTree = SOURCE_ROOT; };
   D00000000000000000000043 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Core/TVTitleLink.swift; sourceTree = SOURCE_ROOT; };

@@ -19,7 +19,7 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
     func testReleaseLabelsUseMinskDaysAndDoNotRepeatTheSection() throws {
         let now = try Date("2026-12-20T09:00:00Z", strategy: .iso8601)
         var card = MediaCard(mediaId: "1", mediaType: "anime", slug: "film", updateType: "SUB")
-        let badge = PosterBadge.updated(now)
+        let badge = PosterBadge.updated(now, section: .sub)
         XCTAssertNil(badge.label(for: card))
         card.released = 0
         XCTAssertNil(badge.label(for: card))
@@ -34,6 +34,9 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         let midnight = try Date("2026-12-19T21:05:00Z", strategy: .iso8601)
         card.released = Int64(midnight.timeIntervalSince1970 - 600) * 1_000
         XCTAssertEqual(card.releaseLabel(at: midnight), "10 хвілін таму")
+        let movie = MediaCard(mediaId: "2", mediaType: "cinema", slug: "movie", updateType: "SUB", released: card.released)
+        XCTAssertEqual(PosterBadge.updated(midnight, section: .sub).label(for: movie), "10 хвілін таму")
+        XCTAssertEqual(PosterBadge.updated(midnight, section: .cinema).label(for: movie), "10 хвілін таму, Субцітры")
     }
 
     func testTopShelfLinksOnlyOpenTitles() throws {
@@ -98,15 +101,40 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
             (hd, 1500000), (full, 3000000), (hd, 2000000), (CGSize(width: -1, height: 300), 10),
             (CGSize(width: CGFloat.infinity, height: 10), 1)
         ], core: core)
-        XCTAssertEqual(options.map(\.label), ["Аўтаматычна", "Да 1080p", "Да 720p"])
+        XCTAssertEqual(options.map(\.label), ["Аўтаматычна", "1080p", "720p"])
         let single = await PlaybackQuality.choices(for: [(hd, 1), (hd, 2)], core: core)
         XCTAssertTrue(single.isEmpty)
         let invalid = await PlaybackQuality.choices(for: [(hd, 1), (.zero, .greatestFiniteMagnitude),
                                                          (.zero, 0.01), (.zero, .infinity), (.zero, .nan)], core: core)
         XCTAssertTrue(invalid.isEmpty)
         let rates = await PlaybackQuality.choices(for: [(.zero, 1000000), (.zero, 2000000)], core: core)
-        XCTAssertEqual(rates.last, .maximum("1.0 Mbit/s", resolution: .zero, bitRate: 1000000))
+        XCTAssertEqual(rates.last, .bitRateLimit("1.0 Mbit/s", 1000000))
         await core.close()
+    }
+
+    func testFixedQualityKeepsMediaGroupsAndResolvesRelativeURLs() throws {
+        let base = try XCTUnwrap(URL(string: "https://example.com/show/master.m3u8"))
+        let master = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="BEL",URI="audio/be.m3u8"
+        #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="cc",NAME="BE",URI="/captions/be.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=9000000,CODECS="avc1.640028,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="sound"
+        high.m3u8
+        #EXT-X-STREAM-INF:RESOLUTION=640x360,BANDWIDTH=880000,AUDIO="sound"
+        low.m3u8
+        """
+        let hd = CGSize(width: 1920, height: 1080)
+        let data = try FixedQualityPlaylist.filter(master.replacingOccurrences(of: "\n", with: "\r\n"), base: base, resolution: hd)
+        let result = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(result.contains("https://example.com/show/audio/be.m3u8"))
+        XCTAssertTrue(result.contains("https://example.com/captions/be.m3u8"))
+        XCTAssertTrue(result.contains("https://example.com/show/high.m3u8"))
+        XCTAssertFalse(result.contains("low.m3u8"))
+        XCTAssertThrowsError(try FixedQualityPlaylist.filter(master, base: base, resolution: CGSize(width: 420, height: 240)))
+        XCTAssertThrowsError(try FixedQualityPlaylist.filter(master.replacingOccurrences(of: "high.m3u8", with: "file:///local"), base: base, resolution: hd))
+        let expanded = master + String(repeating: "\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"a\"", count: 600)
+        let longBase = base.appendingPathComponent(String(repeating: "a", count: 1024)).appendingPathComponent("master.m3u8")
+        XCTAssertThrowsError(try FixedQualityPlaylist.filter(expanded, base: longBase, resolution: hd))
     }
 
     func testCommandsMatchSharedContract() throws {
@@ -219,6 +247,105 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         await core.close()
     }
 
+    @MainActor func testCatalogFilterChangeCancelsPaging() async throws {
+        guard ProcessInfo.processInfo.environment["ANIBEL_FIXTURE_SERVER"] == "1" else { throw XCTSkip("Start the local fixture server") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let core = try await CoreClient.open(directory: directory, baseURL: "http://127.0.0.1:8774/graphql")
+        let model = AppModel()
+        model.startup = .ready(core)
+        let browser = BrowseModel(mode: .catalog)
+        await browser.load(model)
+        guard case .ready(let page) = browser.state, let last = page.docs.last else {
+            await core.close()
+            return XCTFail("Missing catalog page")
+        }
+        browser.approachEnd(last.id, in: page, distance: 1, using: model)
+        XCTAssertTrue(browser.loadingMore)
+        browser.filters = [.dubbers: ["Актор"]]
+        await browser.load(model)
+        browser.approachEnd(last.id, in: page, distance: 1, using: model)
+        XCTAssertFalse(browser.loadingMore)
+        guard case .ready(let filtered) = browser.state else {
+            await core.close()
+            return XCTFail("Missing filtered titles")
+        }
+        XCTAssertEqual(filtered.docs.map(\.mediaId), ["media-1"])
+        XCTAssertFalse(filtered.hasMore)
+        await core.close()
+    }
+
+    @MainActor func testRatingsAndCommentsUseTheSignedInAccount() async throws {
+        guard ProcessInfo.processInfo.environment["ANIBEL_FIXTURE_SERVER"] == "1" else { throw XCTSkip("Start the local fixture server") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let core = try await CoreClient.open(directory: directory, baseURL: "http://127.0.0.1:8774/graphql")
+        let model = AppModel()
+        model.startup = .ready(core)
+        do {
+            let card = MediaCard(mediaId: "media-0", mediaType: "anime", slug: "fixture-0")
+            let feature = DetailModel(card: card, model: model)
+            await model.refreshSession()
+            await feature.load()
+            guard case .ready(let guest) = feature.state else { throw URLError(.cannotDecodeContentData) }
+            XCTAssertNil(guest.iRated)
+            let discussion = CommentsModel(detail: guest, model: model)
+            XCTAssertFalse(discussion.canPost)
+            await discussion.load()
+            guard case .ready(let page) = discussion.state else { throw URLError(.cannotDecodeContentData) }
+            XCTAssertEqual(page.rows.prefix(3).map(\.depth), [0, 1, 2])
+            XCTAssertEqual(page.rows.first?.comment.author, "Чытач")
+            XCTAssertEqual(page.next, 20)
+            await discussion.load(more: true)
+            guard case .ready(let all) = discussion.state else { throw URLError(.cannotDecodeContentData) }
+            XCTAssertEqual(all.rows.count, 25)
+            XCTAssertNil(all.next)
+
+            let _: LoginUser = try await core.call(.login, ["username": .string("viewer"), "password": .string("fixture")])
+            await model.refreshSession()
+            XCTAssertTrue(feature.authenticated)
+            await feature.load()
+            guard case .ready(let signedIn) = feature.state else { throw URLError(.cannotDecodeContentData) }
+            XCTAssertEqual(signedIn.iRated, 6)
+            await feature.setRating(9)
+            XCTAssertNil(feature.failure)
+            guard case .ready(let saved) = feature.state else { throw URLError(.cannotDecodeContentData) }
+            XCTAssertEqual(saved.rating, 8.5)
+            XCTAssertEqual(saved.iRated, 9)
+            await feature.setRating(8)
+            XCTAssertNotNil(feature.failure)
+            guard case .ready(let rejected) = feature.state else { throw URLError(.cannotDecodeContentData) }
+            XCTAssertEqual(rejected.iRated, 9)
+            let blocked: MediaDetail = try await core.call(.media, ["slug": .string("fixture-2"), "mediaType": .string("anime")])
+            XCTAssertFalse(CommentsModel(detail: blocked, model: model).canPost)
+            let editor = CommentsModel(detail: signedIn, model: model)
+            XCTAssertTrue(editor.canPost)
+            editor.draft = "  "
+            XCTAssertFalse(editor.canSend)
+            editor.draft = String(repeating: "ё", count: 2001)
+            XCTAssertFalse(editor.canSend)
+            editor.draft = "reject"
+            let failed = await editor.send(replyTo: nil)
+            XCTAssertFalse(failed)
+            XCTAssertNotNil(editor.sendError)
+            XCTAssertEqual(editor.draft, "reject")
+            for id in [nil, "1", "2"] {
+                editor.draft = "Дзякуй!"
+                let posted = await editor.send(replyTo: id)
+                XCTAssertTrue(posted)
+                XCTAssertNil(editor.sendError)
+                XCTAssertTrue(editor.draft.isEmpty)
+            }
+            let _: CoreStatus = try await core.call(.logout)
+            await model.refreshSession()
+            await feature.load()
+            XCTAssertFalse(editor.canPost)
+            guard case .ready(let afterLogout) = feature.state else { throw URLError(.cannotDecodeContentData) }
+            XCTAssertNil(afterLogout.iRated)
+        } catch { await core.close(); throw error }
+        await core.close()
+    }
+
     @MainActor func testSignInRequiresAUsernameAndPassword() {
         let form = SettingsModel()
         form.username = "  "
@@ -230,17 +357,33 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(form.canSignIn)
     }
 
-    func testImageCacheAvoidsASecondDownload() async throws {
+    @MainActor func testImageCacheAvoidsASecondDownload() async throws {
         guard ProcessInfo.processInfo.environment["ANIBEL_FIXTURE_SERVER"] == "1" else { throw XCTSkip("Start the local fixture server") }
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8774/poster.png?cache-check=" + UUID().uuidString))
         let request = ImageLoading.request(url)
-        defer { ImageLoading.session.configuration.urlCache?.removeCachedResponse(for: request) }
+        defer { ImageLoading.clear() }
+        XCTAssertNil(ImageLoading.cached(url))
+        async let one = ImageLoading.load(url)
+        async let two = ImageLoading.load(url)
+        let (a, b) = try await (one, two)
+        XCTAssertTrue(a === b)
+        XCTAssertTrue(ImageLoading.cached(url) === a, "The first layout must have decoded artwork")
         let (first, response) = try await ImageLoading.session.data(for: request)
         let count = try XCTUnwrap((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Fixture-Image-Request"))
         let deadline = Date().addingTimeInterval(2)
         while ImageLoading.session.configuration.urlCache?.cachedResponse(for: request) == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         let (second, reused) = try await ImageLoading.session.data(for: request)
+        XCTAssertEqual(count, "1")
         XCTAssertEqual(first, second)
+        ImageLoading.clear()
+        XCTAssertNil(ImageLoading.cached(url))
+        let clearedBy = Date().addingTimeInterval(2)
+        while ImageLoading.session.configuration.urlCache?.cachedResponse(for: request) != nil, Date() < clearedBy {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNil(ImageLoading.session.configuration.urlCache?.cachedResponse(for: request))
+        let (_, fresh) = try await ImageLoading.session.data(for: request)
+        XCTAssertEqual((fresh as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Fixture-Image-Request"), "2")
         XCTAssertEqual((reused as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Fixture-Image-Request"), count, "The second image load reached the server")
     }
 
@@ -312,17 +455,32 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(track, .external(0))
             XCTAssertEqual(session.subtitleLabel(track), "Anibel.Net")
             session.player.pause()
-            let item = try XCTUnwrap(session.player.currentItem)
             let position = session.player.currentTime().seconds
-            XCTAssertEqual(session.qualities.map(\.label), ["Аўтаматычна", "Да 360p", "Да 180p"])
-            let lower = try XCTUnwrap(session.qualities.last)
-            session.selectQuality(lower)
-            XCTAssertEqual(item.preferredMaximumResolution, CGSize(width: 320, height: 180))
-            XCTAssertEqual(session.quality, lower)
-            session.selectQuality(.automatic)
-            XCTAssertEqual(item.preferredMaximumResolution, .zero)
-            XCTAssertTrue(item === session.player.currentItem)
-            XCTAssertEqual(session.player.currentTime().seconds, position, accuracy: 0.1)
+            XCTAssertEqual(session.qualities.map(\.label), ["Аўтаматычна", "360p", "180p"])
+            for (choice, height) in zip(session.qualities.reversed(), [180, 360, 0]) {
+                session.selectQuality(choice)
+                let timeout = Date().addingTimeInterval(6)
+                while session.quality != choice && Date() < timeout { try await Task.sleep(for: .milliseconds(20)) }
+                XCTAssertEqual(session.quality, choice)
+                let item = try XCTUnwrap(session.player.currentItem)
+                let frames = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+                item.add(frames)
+                var actual = 0
+                while Date() < timeout {
+                    if let buffer = frames.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil) {
+                        actual = CVPixelBufferGetHeight(buffer)
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTAssertGreaterThan(actual, 0)
+                if height > 0 { XCTAssertEqual(actual, height) }
+                XCTAssertEqual(session.player.rate, 0)
+                XCTAssertEqual(item.currentTime().seconds, position, accuracy: 0.1)
+                XCTAssertEqual(session.subtitle, track)
+                XCTAssertTrue(session.subtitleOptions.contains(.embedded(0)))
+            }
+            let item = try XCTUnwrap(session.player.currentItem)
             let legible = try await item.asset.loadMediaSelectionGroup(for: .legible)
             let group = try XCTUnwrap(legible)
             XCTAssertTrue(session.subtitleOptions.contains(.embedded(0)))

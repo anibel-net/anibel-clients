@@ -14,9 +14,9 @@ FriBidi 1.0.16: GNU LGPL 2.1 or later. See License-fribidi.txt.
 HarfBuzz 14.2.0: MIT-style licenses. See License-harfbuzz.txt.
 
 The app links these libraries statically. The Apple build scripts and app source
-permit rebuilding and relinking with modified library versions. Public binary
-releases must also provide the corresponding library source and build material
-required by their licenses. The repository MIT license does not replace them.
+permit rebuilding and relinking with modified library versions. The matching GitHub release
+includes the library sources and build scripts in Subtitle-sources.zip.
+See RELINK.md in that archive. The repository MIT license does not replace them.
 
 The Rust core also uses dependencies listed in Cargo.lock. Their license texts
-must accompany public binary releases. No Apple release has been published.
+are in Notices.zip in the same release.

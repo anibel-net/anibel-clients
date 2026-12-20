@@ -3,6 +3,8 @@ import SwiftUI
 #if !os(tvOS)
 struct DetailInformation: View {
     let detail: MediaDetail
+    let select: (LocalizationCredit) -> Void
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
@@ -16,10 +18,16 @@ struct DetailInformation: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Text("Каманда лакалізацыі").font(.title2.bold())
                         ForEach(detail.credits) { person in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(person.role.label).font(.subheadline)
-                                Text(person.name).foregroundStyle(.secondary)
-                            }
+                            Button { select(person) } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(person.role.label).font(.subheadline).foregroundStyle(.secondary)
+                                        Text(person.name).font(.body.weight(.medium))
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityIdentifier("credit-" + person.id)
                         }
                     }
                 }
@@ -43,12 +51,15 @@ struct DetailFacts: View {
             if let languages = detail.language, !languages.isEmpty {
                 Text(detail.hasEpisodes ? "Субцітры і агучка" : "Версіі").font(.title2.bold()).padding(.top, 4)
                 Text(languages.map(metadataLabel).joined(separator: " · ")).foregroundStyle(.secondary)
+                    #if os(tvOS)
+                    .readingFocus()
+                    #endif
             }
         }
     }
     private func fact(_ name: String, _ value: String) -> some View {
         #if os(tvOS)
-        LabeledContent(name, value: value).focusable()
+        LabeledContent(name, value: value).readingFocus()
         #else
         VStack(alignment: .leading, spacing: 4) { Text(name).font(.subheadline); Text(value).font(.subheadline).foregroundStyle(.secondary) }
         #endif

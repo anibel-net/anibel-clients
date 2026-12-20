@@ -177,6 +177,9 @@ omitted fields are unchanged. Uploads and profile writes are not retried. The
 backend returns the old profile after a write, so the core clears the cache and
 reads the saved profile before updating session metadata.
 
+The optional `disableComments` flag on a media detail disables new posts and
+replies. Existing discussions remain readable. Older cached details can omit it.
+
 Comments contain recursive `replies` arrays. The GraphQL query loads two reply
 levels below each root, as on the website. The live server limits operation
 depth to five; deeper replies are outside this query. The Windows view

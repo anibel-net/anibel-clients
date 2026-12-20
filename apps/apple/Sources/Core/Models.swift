@@ -27,14 +27,17 @@ struct MediaCard: Codable, Hashable, Identifiable, Sendable {
     var num: Int?
     var id: String { "\(mediaType):\(mediaId):\(updateType ?? ""):\(num ?? 0)" }
     var name: String { title?.text ?? "Без назвы" }
-    var versionLabel: String? {
-        guard mediaType == "anime" || mediaType == "cinema" else { return nil }
+    var versions: [UpdateKind] {
+        guard mediaType == "anime" || mediaType == "cinema" else { return [] }
         // A release describes one version. Catalog entries list every available version.
-        if let update = updateType?.lowercased(), update == "sub" || update == "dub" {
-            return metadataLabel(update)
+        if let update = updateType.flatMap({ UpdateKind(rawValue: $0.uppercased()) }), update == .sub || update == .dub {
+            return [update]
         }
-        let available = Set((language ?? []).map { $0.lowercased() })
-        let names = ["sub", "dub"].filter(available.contains).map(metadataLabel)
+        let available = Set((language ?? []).map { $0.uppercased() })
+        return [.sub, .dub].filter { available.contains($0.rawValue) }
+    }
+    var versionLabel: String? {
+        let names = versions.map(\.label)
         return names.isEmpty ? nil : names.joined(separator: " · ")
     }
     var badge: String {
@@ -106,6 +109,8 @@ struct MediaDetail: Decodable, Sendable {
     let programmers: [String]?
     let typpers: [String]?
     let cleanners: [String]?
+    let disableComments: Bool?
+    var iRated: Double?
     var favorite: Bool?
     var mark: TitleMark?
     let chapters: [Chapter]
@@ -116,20 +121,8 @@ struct MediaDetail: Decodable, Sendable {
     var card: MediaCard { MediaCard(mediaId: mediaId, mediaType: mediaType, slug: slug, title: title, poster: poster, year: year, rating: rating, genres: genres, language: language) }
     var name: String { title?.text ?? "Без назвы" }
     var websiteURL: URL { URL(string: "https://anibel.net")!.appendingPathComponent(mediaType).appendingPathComponent(slug) }
-    var credits: [LocalizationCredit] {
-        let groups: [(CreditRole, [String]?)] = [(.translation, translators), (.editing, editors), (.dubbing, dubbers), (.audio, audioEngineers), (.programming, programmers), (.typesetting, typpers), (.cleaning, cleanners)]
-        var seen = Set<String>()
-        return groups.flatMap { role, names in (names ?? []).filter { !$0.isEmpty }.map { LocalizationCredit(name: $0, role: role) } }.filter { seen.insert($0.id).inserted }
-    }
 }
 
-enum CreditRole: String, Sendable {
-    case translation, editing, dubbing, audio, programming, typesetting, cleaning
-    var label: String {
-        switch self { case .translation: "Пераклад"; case .editing: "Рэдактура"; case .dubbing: "Агучка"; case .audio: "Праца з гукам"; case .programming: "Праграмаванне"; case .typesetting: "Вёрстка"; case .cleaning: "Ачыстка" }
-    }
-}
-struct LocalizationCredit: Identifiable, Sendable { let name: String; let role: CreditRole; var id: String { role.rawValue + ":" + name } }
 struct TitleMark: Decodable, Sendable { let status: TitleStatus? }
 struct MediaKind: Decodable, Sendable { let marks: [TitleStatus] }
 enum TitleStatus: String, Decodable, Identifiable, Sendable {

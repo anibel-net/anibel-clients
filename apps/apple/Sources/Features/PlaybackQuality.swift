@@ -2,25 +2,20 @@ import AVFoundation
 
 enum PlaybackQuality: Hashable, Sendable {
     case automatic
-    case maximum(String, resolution: CGSize, bitRate: Double)
+    case fixed(String, resolution: CGSize)
+    case bitRateLimit(String, Double)
 
     var label: String {
         switch self {
         case .automatic: "Аўтаматычна"
-        case .maximum(let value, _, _): "Да " + value
+        case .fixed(let value, _): value
+        case .bitRateLimit(let value, _): "Да " + value
         }
     }
 
-    @MainActor
-    func apply(to item: AVPlayerItem) {
-        switch self {
-        case .automatic:
-            item.preferredMaximumResolution = .zero
-            item.preferredPeakBitRate = 0
-        case .maximum(_, let resolution, let bitRate):
-            item.preferredMaximumResolution = resolution
-            item.preferredPeakBitRate = bitRate
-        }
+    var height: CGFloat? {
+        if case .fixed(_, let resolution) = self { return resolution.height }
+        return nil
     }
 
     // AVFoundation discovers the renditions. The core owns quality names and order.
@@ -56,7 +51,7 @@ enum PlaybackQuality: Hashable, Sendable {
             guard choice.id > 0, choice.id <= tracks.count, labels.insert(choice.label).inserted else { return nil }
             let (resolution, rate) = tracks[choice.id - 1]
             // Leave bitrate adaptation enabled for variants sharing a resolution.
-            return .maximum(choice.label, resolution: resolution, bitRate: resolution == .zero ? rate : 0)
+            return resolution == .zero ? .bitRateLimit(choice.label, rate) : .fixed(choice.label, resolution: resolution)
         }
         return choices.count > 1 ? [.automatic] + choices : []
     }

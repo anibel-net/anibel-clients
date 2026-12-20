@@ -14,6 +14,7 @@ on:
       - LICENSE
   push:
     branches: [main]
+    tags: ["apple-v*"]
     paths: *apple_paths
 
 permissions:
@@ -54,9 +55,10 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
-      - name: Run Mac tests with local playback fixtures
+      - name: Test release packaging and Mac playback with local fixtures
         if: matrix.platform == 'macos'
         run: |
+          python3 -B scripts/test_apple_release.py
           xcrun swift scripts/create-apple-playback-fixture.swift
           python3 scripts/apple-fixtures.py &
           fixture_pid=$!
@@ -78,3 +80,35 @@ jobs:
           path: artifacts/apple/releases/*-${{ matrix.platform }}/
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Prepare Apple release
+    needs: check
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/apple-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Anibel.Net-*
+          path: artifacts/apple-input
+      - name: Check packages and collect licenses and sources
+        run: |
+          python3 scripts/apple-release.py "$GITHUB_REF_NAME" artifacts/apple-input artifacts/apple-release
+          cd artifacts/apple-release
+          sha256sum -c SHA256SUMS
+      - name: Create a draft with the verified downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#apple-v}"
+          gh release create "$GITHUB_REF_NAME" artifacts/apple-release/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --latest=false \
+            --title "Anibel.Net $version — Apple" \
+            --notes-file "apps/apple/releases/$version.md"

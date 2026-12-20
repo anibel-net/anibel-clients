@@ -19,9 +19,9 @@ Android мае інтэрфейсы для тэлефонаў, планшэта�
 
 ## Усталяванне і абнаўленні
 
-Апублікаваныя зборкі будуць даступныя ў [выпусках праекта](https://github.com/anibel-net/anibel-clients/releases). Пакуль выпуск не апублікаваны, праграму можна сабраць з зыходнага кода.
+Гатовыя зборкі даступныя ў [выпусках праекта](https://github.com/anibel-net/anibel-clients/releases). Праграму можна таксама сабраць з зыходнага кода.
 
-**iPhone, iPad, Apple TV і Mac.** Адкрыйце [інструкцыю па ўсталяванні Anibel.Net](apps/apple/INSTALL.md). У [зборках Apple](https://github.com/anibel-net/anibel-clients/actions/workflows/apple.yml) ёсць DMG і ZIP для Mac, а таксама асобныя IPA для iOS і tvOS. Для ўсталявання на iPhone, iPad і Apple TV патрэбны подпіс. Найпрасцей сабраць і падпісаць праграму ў Xcode на Mac.
+**iPhone, iPad, Apple TV і Mac.** Спампуйце [выпуск для Apple](https://github.com/anibel-net/anibel-clients/releases?q=apple-v) і адкрыйце [інструкцыю па ўсталяванні Anibel.Net](apps/apple/INSTALL.md). Для Mac ёсць DMG і ZIP. Файлы IPA для iOS і tvOS трэба падпісаць для сваёй прылады.
 
 Для Windows усталёўнік наладжвае праверку і спампоўванне абнаўленняў. Пасля спампоўвання праграма прапануе перазапуск. Звычайны ZIP-архіў прызначаны для ручнога абнаўлення: распакуйце яго цалкам і запусціце `Anibel.Net.exe`.
 

@@ -32,11 +32,17 @@ struct TVCard<Control: View>: View {
                 .accessibilityLabel(title)
                 .accessibilityValue([badge, caption].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.subheadline.weight(.medium)).lineLimit(2)
-                if !caption.isEmpty { Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                Text(title).font(.subheadline.weight(.medium)).lineLimit(2, reservesSpace: true)
+                Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
             }.accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TVPosterStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle()).opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 
@@ -46,28 +52,16 @@ struct TVPoster: View {
 
     var body: some View {
         let label = badge.label(for: card)
-        TVCard(title: card.name, caption: caption, badge: label) {
+        TVCard(title: card.name, caption: card.updateLabel ?? card.subtitle, badge: label) {
             NavigationLink(value: card) {
-                Color.clear.aspectRatio(2 / 3, contentMode: .fit)
-                    .overlay { CoverImage(address: card.poster) }
-                    .overlay(alignment: .topLeading) {
-                        if let label {
-                            Text(label)
-                                .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                                .foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 7)
-                                .background(.black.opacity(0.78), in: .capsule).padding(14)
-                        }
-                    }
-                    .modifier(TVCardArtwork())
+                PosterArtwork(card: card, badge: badge).modifier(TVCardArtwork())
             }
+            .buttonStyle(TVPosterStyle())
+            .focusEffectDisabled()
             .accessibilityIdentifier("poster-" + card.id)
         }
     }
 
-    private var caption: String {
-        if case .updated = badge, card.updateType == "CINEMA", let version = card.versionLabel { return version }
-        return card.updateLabel ?? card.subtitle
-    }
 }
 
 struct TVShelf<Item: Identifiable, Cell: View>: View {

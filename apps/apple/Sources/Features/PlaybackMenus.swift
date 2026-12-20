@@ -8,9 +8,10 @@ struct PlaybackMenus: View {
     var body: some View {
         if !session.qualities.isEmpty {
             Menu {
+                if session.usesAirPlay { Text("AirPlay выбірае якасць аўтаматычна.") }
                 Picker("Якасць", selection: Binding(get: { session.quality }, set: session.selectQuality)) {
                     ForEach(session.qualities, id: \.self) { quality in
-                        Text(quality.label).tag(quality)
+                        Text(quality.label).tag(quality).disabled(session.usesAirPlay && quality != .automatic)
                     }
                 }
             } label: {

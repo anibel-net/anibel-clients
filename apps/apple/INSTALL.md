@@ -11,14 +11,21 @@
 
 ## Дзе ўзяць гатовыя зборкі
 
-1. Увайдзіце ў GitHub і адкрыйце [зборкі Apple](https://github.com/anibel-net/anibel-clients/actions/workflows/apple.yml).
-2. Выберыце паспяховую зборку з галіны `main` з зялёнай адзнакай.
-3. Унізе старонкі ў раздзеле **Artifacts** спампуйце `Anibel.Net-ios`,
-   `Anibel.Net-tvos` або `Anibel.Net-macos`. Распакуйце архіў GitHub.
-4. У Тэрмінале перайдзіце ў папку з файлам `SHA256SUMS` і выканайце
-   `shasum -a 256 -c SHA256SUMS`. Для кожнага файла мусіць з’явіцца `OK`.
+Адкрыйце [выпускі Anibel.Net для Apple](https://github.com/anibel-net/anibel-clients/releases?q=apple-v).
+У спісе **Assets** выберыце файл для сваёй прылады. Уваходзіць у GitHub не трэба.
 
-Зборкі захоўваюцца 14 дзён. [Даведка GitHub пра спампоўванне](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
+- Для iPhone і iPad выберыце файл `*-ios-unsigned.ipa`.
+- Для Apple TV выберыце файл `*-tvos-unsigned.ipa`.
+- Для Mac выберыце `*-macOS-universal.dmg` або `*-macOS-universal.zip`.
+
+Для праверкі спампуйце таксама `SHA256SUMS` і пакладзіце яго побач з файлам.
+У Тэрмінале адкрыйце гэтую папку і выканайце `shasum -a 256 -c --ignore-missing SHA256SUMS`.
+Пераканайцеся, што побач з назвай патрэбнага файла ёсць `OK`.
+
+Тэставыя зборкі з галіны `main` ёсць у [GitHub Actions](https://github.com/anibel-net/anibel-clients/actions/workflows/apple.yml).
+Увайдзіце ў GitHub, адкрыйце паспяховую зборку, спампуйце архіў сваёй
+платформы з раздзела **Artifacts** і распакуйце яго. Тэставыя зборкі
+захоўваюцца 14 дзён. Гэтае абмежаванне не датычыцца апублікаваных выпускаў.
 
 ## Mac
 

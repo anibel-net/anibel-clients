@@ -3,7 +3,7 @@ import Observation
 
 @MainActor @Observable
 final class DetailModel {
-    enum Action: Equatable { case opening(String?), favorite, mark }
+    enum Action: Equatable { case opening(String?), favorite, mark, rating }
 
     let card: MediaCard
     private let model: AppModel
@@ -85,6 +85,7 @@ final class DetailModel {
             } else {
                 try await model.openPlayer(for: detail, episode: episode)
             }
+            return nil
         }
     }
 
@@ -97,7 +98,7 @@ final class DetailModel {
             ])
             var next = detail
             next.favorite = result.selected
-            state = .ready(next)
+            return next
         }
     }
 
@@ -110,16 +111,37 @@ final class DetailModel {
             ])
             var next = detail
             next.mark = result.mark
-            state = .ready(next)
+            return next
         }
     }
 
-    private func perform(_ action: Action, _ operation: (MediaDetail, CoreClient) async throws -> Void) async {
+    func setRating(_ value: Int) async {
+        guard authenticated else { return }
+        struct Saved: Decodable { let rating: Double }
+        await perform(.rating) { detail, core in
+            guard detail.iRated != Double(value) else { return nil }
+            let saved: Saved = try await core.call(.setRating, [
+                "mediaId": .string(detail.mediaId), "mediaType": .string(detail.mediaType),
+                "rating": .integer(Int64(value))
+            ])
+            var next = detail
+            next.iRated = saved.rating
+            return next
+        }
+    }
+
+    private func perform(_ action: Action, _ operation: (MediaDetail, CoreClient) async throws -> MediaDetail?) async {
         guard !busy, case .ready(let detail) = state, let core = model.core, accountRevision == loadedRevision else { return }
+        let revision = accountRevision
         self.action = action
         failure = nil
         defer { self.action = nil }
-        do { try await operation(detail, core) }
-        catch { failure = error.localizedDescription }
+        do {
+            if let next = try await operation(detail, core), revision == accountRevision {
+                state = .ready(next)
+            }
+        } catch {
+            if revision == accountRevision { failure = error.localizedDescription }
+        }
     }
 }

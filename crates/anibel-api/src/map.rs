@@ -184,6 +184,7 @@ fn media_detail_from(v: &Value) -> MediaDetail {
         year: card.year,
         rating: card.rating,
         i_rated: f64_field(v, "iRated"),
+        disable_comments: v.get("disableComments").and_then(Value::as_bool),
         genres: card.genres,
         language: str_vec_opt(v, "language"),
         mark: v.get("mark").filter(|m| !m.is_null()).map(|m| Mark {

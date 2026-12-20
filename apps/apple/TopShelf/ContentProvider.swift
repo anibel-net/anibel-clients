@@ -3,33 +3,38 @@ import TVServices
 
 final class ContentProvider: TVTopShelfContentProvider {
     nonisolated(nonsending) override func loadTopShelfContent() async -> (any TVTopShelfContent)? {
-        // The extension has its own sandbox. Never restore credentials or read viewing history.
-        let directory = URL.cachesDirectory.appendingPathComponent("Updates", isDirectory: true)
+        // Read only the public, wide featured artwork. tvOS advances the slides
+        // while the icon has focus and pauses when someone moves up to a slide.
+        let directory = URL.cachesDirectory.appendingPathComponent("Featured", isDirectory: true)
         guard let core = try? await CoreClient.open(directory: directory) else { return nil }
-        let page: MediaPage? = try? await core.call(.updatesPage, [
-            "type": .string(UpdateKind.all.rawValue), "offset": .integer(0), "limit": .integer(24)
-        ])
+        let slides: [FeaturedSlide]? = try? await core.call(.slider, ["limit": .integer(12)])
         await core.close()
-        guard let page, !Task.isCancelled else { return nil }
+        guard let slides, !Task.isCancelled else { return nil }
+
+        var items: [TVTopShelfItem] = []
+        if let artwork = Bundle.main.url(forResource: "2320x720", withExtension: "png") {
+            let first = TVTopShelfItem(identifier: "Anibel.Net")
+            first.title = "Anibel.Net"
+            first.setImageURL(artwork, for: .screenScale1x)
+            first.setImageURL(Bundle.main.url(forResource: "4640x1440", withExtension: "png") ?? artwork, for: .screenScale2x)
+            first.displayAction = TVTopShelfAction(url: TVTitleLink.home)
+            items.append(first)
+        }
 
         var seen = Set<TVTitleLink>()
-        var items: [TVTopShelfSectionedItem] = []
-        for card in page.docs {
-            guard let link = TVTitleLink(kind: card.mediaType, slug: card.slug),
-                  let poster = imageURL(card.poster), poster.scheme == "https", poster.host != nil,
-                  poster.user == nil, poster.password == nil, seen.insert(link).inserted else { continue }
-            let item = TVTopShelfSectionedItem(identifier: link.url.absoluteString)
-            item.imageShape = .poster
-            item.setImageURL(poster, for: .screenScale1x)
-            item.setImageURL(poster, for: .screenScale2x)
+        for slide in slides {
+            guard let card = slide.card, let link = TVTitleLink(kind: card.mediaType, slug: card.slug),
+                  let image = imageURL(slide.img), image.scheme == "https", image.host != nil,
+                  image.user == nil, image.password == nil, seen.insert(link).inserted else { continue }
+            let item = TVTopShelfItem(identifier: link.url.absoluteString)
             item.title = card.name
+            item.setImageURL(image, for: .screenScale1x)
+            item.setImageURL(image, for: .screenScale2x)
             item.displayAction = TVTopShelfAction(url: link.url)
             items.append(item)
-            if items.count == 12 { break }
         }
-        guard !items.isEmpty else { return nil }
-        let section = TVTopShelfItemCollection(items: items)
-        section.title = "Апошнія абнаўленні"
-        return TVTopShelfSectionedContent(sections: [section])
+        // Returning nil restores the system's static artwork when the feed is empty.
+        guard !seen.isEmpty else { return nil }
+        return TVTopShelfInsetContent(items: items)
     }
 }

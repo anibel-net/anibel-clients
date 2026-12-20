@@ -1,6 +1,6 @@
 # Anibel.Net for Apple devices
 
-[Як усталяваць Anibel.Net](INSTALL.md) · [Download Apple builds](https://github.com/anibel-net/anibel-clients/actions/workflows/apple.yml)
+[Як усталяваць Anibel.Net](INSTALL.md) · [Apple releases](https://github.com/anibel-net/anibel-clients/releases?q=apple-v) · [Test builds](https://github.com/anibel-net/anibel-clients/actions/workflows/apple.yml)
 
 One SwiftUI app target supports iOS 17+, tvOS 17+ and macOS 14+.
 The tvOS build also includes a Top Shelf extension.
@@ -8,11 +8,12 @@ Rust protocol 2 owns catalog, search, account state, media choices and history.
 
 ## Current features
 
-- A featured Home carousel, separate update rows, paged catalogs and search history.
+- A featured Home carousel, separate update rows, continuous catalog scrolling and search history.
 - Title artwork, episode previews and duration, related titles, translation
   credits and full title information. iPhone and Mac also support sharing.
 - Genre tiles in Search, catalog categories and searchable catalog filters.
 - Account settings, episode versions, favorites and title progress status.
+- Public comments, replies and ratings. Sign in to post or rate a title from 1 to 10.
 - AVPlayer playback with styled ASS subtitles and supplied fonts through libass.
 - Full screen video on iPhone. Seek, speed, audio, volume, subtitle and AirPlay
   controls stay inside the safe area in portrait and landscape.
@@ -23,9 +24,8 @@ Rust protocol 2 owns catalog, search, account state, media choices and history.
 - Native iPhone tabs, Mac sidebar and Apple TV navigation.
 - Keychain credentials and system/light/dark appearance.
 
-This is the first Apple implementation. Downloads, comments/profile editing,
-ratings, other web players, a native book reader, Picture in Picture and an automatic
-updater are not yet exposed. Apple TV streams video and stores temporary data
+Downloads, profile editing, other web players, a native book reader, Picture
+in Picture and an automatic updater are still pending. Apple TV streams video and stores temporary data
 in Caches. The OS can remove local history.
 
 ### Watch on a TV
@@ -40,26 +40,33 @@ Scan it with your iPhone, start the preview and use AirPlay or Screen Mirroring
 if available. Access depends on the file's sharing settings and Google's player.
 Anibel.Net does not download the file or mark the episode as watched.
 
-For HLS streams with several video qualities, **Якасць** sets a maximum.
-AVPlayer can use a lower quality if the connection slows down. Select
-**Аўтаматычна** to remove the limit. Changing quality keeps the current position.
+Use **Якасць** to choose a resolution when an HLS stream offers several sizes.
+The app keeps the current position and tracks. It reuses the size for later
+episodes in this session when available. A fixed size can cause buffering
+on a slow connection. It cannot restore detail missing from an older source.
+Choose **Аўтаматычна** to let AVPlayer adapt. AirPlay uses automatic quality.
+Options marked **Да** set a bitrate limit when the stream omits dimensions.
 
 ### Use the Apple TV remote
 
 On tvOS 18 or later, select a page in the sidebar. Press Back from a main
 page to reopen it. tvOS 17 uses the system tab bar.
 
-- On the Apple TV Home Screen, put Anibel.Net in the top row. Highlight it,
-  move up to a recent poster and select it to open the title. Top Shelf shows
-  up to 12 distinct public titles. The original wallpaper is the fallback.
+- On the Apple TV Home Screen, put Anibel.Net in the top row. Highlight it
+  to see the app artwork followed by rotating featured titles. Move up and
+  select a picture to open its title. The app artwork opens Home.
 - In the app, move left or right to change the featured title. Move down to
   an update row and keep moving right to load more. Headings are plain text.
   Posters show the release time in Minsk time, then the date after seven days.
-  Mixed rows keep the version or media type on each poster.
+  Icons on mixed rows show the media type, subtitles and dubbing.
 - Above the episodes, move left or right between **Агучка** and **Субцітры**.
   Move down to select an episode. A single version appears as text.
 - In Catalog, move up from the first row to change the category or filters.
-  Back returns to the results with the selected filters.
+  Keep moving down to load the next page. Back returns to the selected poster.
+- Open **Інфармацыя** and move down to read the full description. Select
+  a translator, editor or voice actor to see their work in the catalog.
+- Select **Каментарыі** for the discussion. Use **Ацаніць** or your current
+  score to rate a title. You can read comments without signing in.
 - In Search, select the field to open the TV keyboard or move down to browse by genre.
 - In Settings, highlight a row to see its description. Choose **Увайсці**
   to enter your Anibel.Net username and password.
@@ -101,12 +108,10 @@ Use default Xcode Derived Data. Rust outputs use the workspace `target` director
 The Apple script disables Rust archive stripping to avoid invalid compiler
 plug-ins with Rust 1.95 and current Apple link tools. Xcode owns final app stripping.
 
-On OS 27 and later, all artwork and reader images use `AsyncImage` with one native
-`URLSession` and `URLCache`, limited to 16 MiB in memory and 64 MiB on disk. Cached
-images are reused until cache removal; an image replaced at the same URL can stay
-unchanged until then. Account Settings > Clear Cache removes cached images and
-core API responses. Older supported systems retain their system image behavior.
-No external image package or separate image file store is used.
+Artwork and reader pages share one download per URL. A decoded image cache
+keeps recent pictures ready for Back navigation. A system URL cache also
+stores image data. Pictures replaced at the same URL can remain visible until
+eviction. Account Settings > Clear Cache clears both caches and core responses.
 
 Catalog filters use the existing `filters` and `mediaList` commands. They include
 format, year, genre, studio, subtitles or dubbing, status, country and translation staff when
@@ -183,15 +188,16 @@ xcodebuild -project apps/apple/Anibel.xcodeproj -scheme Anibel-UI \
 The Mac tests check the shared command list, cancelled request reservations,
 request/shutdown behavior, full-width unsigned numbers, styled subtitle pixels
 and frame bounds. With the fixture flag, they also check player API screenshot
-URLs, image bytes, cache reuse, filter arguments/results, title status changes,
-duration, duplicate opens, delayed dismissal, a decoded AVPlayer frame, Drive
-preview cleanup and quality and subtitle changes while paused. The suite also
+URLs, image bytes, cache reuse, filters, title status changes, ratings, threaded
+comments, duration, duplicate opens, delayed dismissal, Drive preview cleanup
+and decoded frame sizes after quality and subtitle changes while paused. The suite also
 checks Top Shelf links and Minsk day boundaries. Without the flag, tests that need the server
 are skipped.
 
 The iPhone tests check the player in portrait and both landscape orientations,
 including the AirPlay button. They also cover Home, title information, catalog
-filters, reader navigation, genres, search and account settings. The Apple TV
+filters, reader navigation, genres, search and account settings. Both platforms
+check automatic paging, staff filters, ratings and comments. The Apple TV
 tests use the remote to check focus, filters, chapter changes, search, settings,
 the sign-in keyboard, scrolling across pages, version selection, Top Shelf links,
 the Drive QR screen, playback, quality, subtitles and Back. AirPlay output
@@ -204,12 +210,19 @@ and remove its media from `artifacts/apple/fixtures` after testing.
 ## CI downloads and local packages
 
 The [Apple workflow](../../.github/workflows/apple.yml) checks pull requests,
-Apple-related pushes to `main` and manual runs. It uses GitHub's
+Apple-related pushes to `main`, manual runs and `apple-vX.Y.Z` tags. It uses GitHub's
 [Xcode 27 runner](https://github.com/actions/runner-images/issues/15397).
 It runs Rust checks and native Mac tests with the local server, compiles both
 simulator apps and checks all three device packages. Simulator UI tests
 remain separate. Push and manual runs upload three artifacts for 14 days.
-No Apple account, signing key or release token is needed in CI.
+No Apple account or signing key is needed in CI.
+
+For a release, update the version and build in `Config/Shared.xcconfig` and
+write Belarusian notes in `releases/X.Y.Z.md`. After the checks pass, push the
+matching `apple-vX.Y.Z` tag. The tag workflow checks the package hashes, adds
+notices and [sources for rebuilding the subtitle libraries](RELINK.md) and
+creates a draft. Verify all downloads and publish the draft in GitHub Releases.
+It will not replace an existing release.
 
 | Artifact | Contents | Installation |
 |---|---|---|
@@ -240,6 +253,4 @@ folder before packaging the same version and build again. The script leaves
 existing outputs untouched. Local packaging does not publish a release.
 
 Updates use manual app replacement or a new local build. Keep data outside the
-app bundle. Public releases must include dependency notices and the source/build
-material required by bundled library licenses. Sparkle and release publication
-remain future work described in [the architecture plan](ARCHITECTURE.md).
+app bundle. The [architecture plan](ARCHITECTURE.md) covers future Mac updates.

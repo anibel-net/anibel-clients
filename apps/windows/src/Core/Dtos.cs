@@ -151,6 +151,7 @@ public sealed class MediaDetailDto
     public long? Year { get; set; }
     public double? Rating { get; set; }
     public double? IRated { get; set; }
+    public bool? DisableComments { get; set; }
     public string[]? Genres { get; set; }
     public string[]? Language { get; set; }
     public MarkDto? Mark { get; set; }

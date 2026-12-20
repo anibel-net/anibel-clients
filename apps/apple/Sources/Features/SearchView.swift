@@ -81,7 +81,7 @@ struct SearchView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 12)], spacing: 12) {
                     ForEach(data.genres, id: \.self) { genre in
                         NavigationLink {
-                            BrowseView(mode: .genre(genre)).navigationTitle(metadataLabel(genre)).inlinePageTitle()
+                            BrowseView(mode: .genre(genre))
                         } label: {
                             Color.clear.aspectRatio(2 / 3, contentMode: .fit)
                                 .background(LinearGradient(colors: [.accentColor, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))

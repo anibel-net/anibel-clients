@@ -3,6 +3,7 @@ import Foundation
 // The extension passes only a public title route. The app loads the title
 // through the current session, including the viewer's own collection state.
 struct TVTitleLink: Hashable, Sendable {
+    static let home = URL(string: "anibel-net://home")!
     let kind: CatalogKind
     let slug: String
 

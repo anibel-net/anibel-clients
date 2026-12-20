@@ -19,6 +19,13 @@ IMAGE_REQUESTS = {}
 IMAGE_LOCK = threading.Lock()
 
 
+def comment(index, content, replies=()):
+    return {"id": str(index), "content": content,
+            "user": {"username": "reader", "displayName": "Чытач", "avatar": None},
+            "date": {"created": 1797700000000, "updated": 1797700000000},
+            "related": {"mediaType": "anime", "mediaId": "media-0"}, "replies": replies}
+
+
 def cards(kind="anime"):
     return [{"mediaId":f"media-{i}","mediaType":kind,"slug":f"fixture-{i}","title":{"be":title,"ru":title,"en":title,"alt":[]},"poster":f"{HOST}/" + ("poster.png" if i % 2 == 0 else "episode-preview.png"),"year":2026,"status":"finished","rating":8.5,"genres":["drama"],"language":["sub","dub"] if i == 1 else ["sub"],"studio":"Fixture Studio","country":"china","updateType":"SUB","num":1,"hidden":False} for i,title in enumerate(TITLES)]
 
@@ -51,10 +58,26 @@ class Handler(BaseHTTPRequestHandler):
         operation = request.get("operationName")
         variables = request.get("variables", {})
         values = cards(variables.get("mediaType") or "anime")
-        if operation == "SliderQuery":
+        if operation == "LoginMutation":
+            data = {"login": {"id": "viewer", "username": "viewer", "role": "user",
+                              "email": "viewer@example.invalid", "token": "local-fixture", "avatar": None}}
+        elif operation == "CommentsQuery":
+            offset, limit = variables["offset"], variables["limit"]
+            rows = [comment(1, "Дзякуй за пераклад!", [comment(2, "Рады, што спадабалася!", [comment(3, "Чакаем працяг.")])])]
+            rows.extend(comment(i, f"Каментар {i}") for i in range(4, 26))
+            data = {"comments": {"docs": rows[offset:offset+limit], "totalDocs": len(rows), "offset": offset, "limit": limit}}
+        elif operation == "AddRatingMutation":
+            data = {"addRating": "OK" if variables["rating"] == 9 else "ERROR"}
+        elif operation == "AddCommentMutation":
+            entry = variables["input"]
+            if entry.get("replyTo", "root") not in ("root", "1", "2") or entry["content"] == "reject":
+                self.send_json({"errors": [{"message": "Invalid fixture comment"}]})
+                return
+            data = {"addComment": comment(26, entry["content"])}
+        elif operation == "SliderQuery":
             data = {"getSlider":[{"id":f"slide-{i}","title":c["title"],"content":{"be":"Новыя гісторыі па-беларуску"},"img":f"{HOST}/poster.png","link":f"https://anibel.net/anime/{c['slug']}"} for i,c in enumerate(values[:2])]}
         elif operation == "FiltersQuery":
-            data = {"getFilters":{"years":[2025,2026],"types":["tv","movie"],"studies":["Fixture Studio"],"genres":["action","adventure","drama","comedy","fantasy","romance","thriller","horror","martial-arts","school","music","sports","magic","psychological"],"translators":["Перакладчык"],"editors":["Рэдактар"]}}
+            data = {"getFilters":{"years":[2025,2026],"types":["tv","movie"],"studies":["Fixture Studio"],"genres":["action","adventure","drama","comedy","fantasy","romance","thriller","horror","martial-arts","school","music","sports","magic","psychological"],"translators":["Перакладчык"],"editors":["Рэдактар"],"dubbers":["Актор"]}}
         elif operation == "TrendsQuery":
             data = {"getTrends":values}
         elif operation == "UpdatesQuery":
@@ -75,19 +98,28 @@ class Handler(BaseHTTPRequestHandler):
             data = {"getUpdatesList": {"docs": updates[offset:offset+limit], "totalDocs": len(updates)}}
         elif operation in ("MediaListQuery", "MediaListSafeQuery"):
             filters = variables.get("filters") or {}
+            offset, limit = variables["offset"], variables["limit"]
+            if not any(filters.values()) and variables.get("mediaType") == "anime":
+                values.extend(dict(values[i % 4], mediaId=f"media-{i}", slug=f"fixture-{i}",
+                                   title={"be": f"Тайтл {i}", "ru": f"Тайтл {i}"}, genres=[]) for i in range(4, 33))
             selected = [c for c in values if
+                        (not filters.get("translators") or c["mediaId"] == "media-0") and
+                        (not filters.get("dubbers") or c["mediaId"] == "media-1") and
                         (not filters.get("genres") or any(g in c["genres"] for g in filters["genres"])) and
                         (not filters.get("year") or c["year"] in filters["year"]) and
                         (not filters.get("studies") or c["studio"] in filters["studies"]) and
                         (not filters.get("status") or c["status"] == filters["status"]) and
                         (not filters.get("country") or c["country"] == filters["country"]) and
                         (not filters.get("language") or any(g in c["language"] for g in filters["language"]))]
-            data = {"getMediaList":{"docs":selected,"totalDocs":len(selected),"limit":24,"offset":0}}
+            data = {"getMediaList":{"docs":selected[offset:offset+limit],"totalDocs":len(selected),"limit":limit,"offset":offset}}
         elif operation == "SearchQuery":
             data = {"search":[c for c in values if variables.get("query","").lower() in c["title"]["be"].lower()]}
         elif operation in ("MediaQuery", "MediaSafeQuery"):
             detail = next((c.copy() for c in values if c["slug"]==variables.get("slug")), values[0].copy())
-            detail.update({"description":{"be":"Лакальны прыклад для праверкі інтэрфейсу і відэа. Гісторыя горада, які змяняецца пасля дажджу. Героі шукаюць свой шлях, знаходзяць сяброў і вучацца давяраць адно аднаму."},"wallpaper":f"{HOST}/poster.png","favorite":False,"studio":"Fixture Studio","country":"JP","translators":["Перакладчык"],"editors":["Рэдактар"],"episodes":[EPISODE],"chapters":CHAPTERS if detail["mediaType"] == "manga" else [],"recommendations":values[2:],"relations":values[1:2]})
+            detail.update({"description":{"be":"Лакальны прыклад для праверкі інтэрфейсу і відэа. Гісторыя горада, які змяняецца пасля дажджу. Героі шукаюць свой шлях, знаходзяць сяброў і вучацца давяраць адно аднаму."},"wallpaper":f"{HOST}/poster.png","favorite":False,"studio":"Fixture Studio","country":"JP","translators":["Перакладчык"],"editors":["Рэдактар"],"dubbers":["Актор"],"episodes":[EPISODE],"chapters":CHAPTERS if detail["mediaType"] == "manga" else [],"recommendations":values[2:],"relations":values[1:2]})
+            detail.update(disableComments=detail["mediaId"] == "media-2", iRated=6 if self.headers.get("Authorization") else None)
+            if detail["mediaId"] == "media-1":
+                detail["description"]["be"] *= 12
             if detail["mediaId"] == "media-3":
                 detail["wallpaper"] = f"{HOST}/missing.png"
             data = {"media":detail}

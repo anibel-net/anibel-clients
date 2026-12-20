@@ -148,6 +148,8 @@ pub struct MediaDetail {
     pub rating: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub i_rated: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_comments: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub genres: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -15,7 +15,11 @@ struct BrowseView: View {
             #if os(tvOS)
             TVBrowseView(browser: browser, showFilters: $showFilters)
             #else
-            content
+            if browser.showsCatalogTypes {
+                content.navigationTitle(browser.filterTitle ?? AppPage.catalog.label)
+            } else {
+                content
+            }
             #endif
         }
         #if os(tvOS)
@@ -49,13 +53,12 @@ struct BrowseView: View {
                     VStack(alignment: .leading, spacing: 24) {
                         if page.docs.isEmpty {
                             ContentUnavailableView("Пакуль нічога няма", systemImage: "rectangle.stack", description: Text("Змяніце запыт або вярніцеся пазней."))
-                        } else { TitleGrid(cards: page.docs, section: updateSection) }
-                        if let error = browser.moreError { Text(error).foregroundStyle(.red) }
-                        if page.hasMore {
-                            Button { Task { await browser.loadMore(page, using: model) } } label: {
-                                if browser.loadingMore { ProgressView() } else { Text("Паказаць яшчэ") }
-                            }.buttonStyle(.bordered).disabled(browser.loadingMore).frame(maxWidth: .infinity)
+                        } else {
+                            TitleGrid(cards: page.docs, section: updateSection) { card in
+                                browser.approachEnd(card.id, in: page, distance: 8, using: model)
+                            }
                         }
+                        BrowseFooter(browser: browser, page: page)
                     }.padding()
                 }.refreshable { await browser.load(model, reload: true) }
             }
@@ -91,3 +94,21 @@ struct LibraryView: View {
     }
 }
 #endif
+
+
+struct BrowseFooter: View {
+    @Environment(AppModel.self) private var model
+    let browser: BrowseModel
+    let page: MediaPage
+
+    var body: some View {
+        if browser.loadingMore {
+            ProgressView().frame(maxWidth: .infinity).padding()
+        } else if let error = browser.moreError {
+            VStack {
+                Text(error).foregroundStyle(.secondary)
+                Button("Паспрабаваць яшчэ") { browser.loadMore(page, using: model) }
+            }.frame(maxWidth: .infinity).padding()
+        }
+    }
+}

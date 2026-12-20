@@ -40,8 +40,8 @@ struct TVBrowseView: View {
 
     private var controls: some View {
         HStack(spacing: 28) {
-            if case .genre(let name) = browser.mode {
-                Text(metadataLabel(name)).font(.title3.bold()).lineLimit(1)
+            if let name = browser.filterTitle {
+                Text(name).font(.title3.bold()).lineLimit(1)
             }
             Spacer(minLength: 0)
             Menu {
@@ -68,14 +68,10 @@ struct TVBrowseView: View {
             }
             .padding(.top, 36)
             .focusSection()
-            if let error = browser.moreError { Text(error).foregroundStyle(.red) }
-            if page.hasMore {
-                Button {
-                    Task { await browser.loadMore(page, using: model) }
-                } label: {
-                    if browser.loadingMore { ProgressView() } else { Text("Паказаць яшчэ") }
-                }.disabled(browser.loadingMore).padding(.vertical, 40)
+            .onChange(of: focusedPoster) { _, id in
+                if let id { browser.approachEnd(id, in: page, distance: TVLayout.columns * 2, using: model) }
             }
+            BrowseFooter(browser: browser, page: page)
         }
         .scrollIndicators(.hidden)
     }

@@ -43,6 +43,7 @@ private struct DetailContent: View {
     let detail: MediaDetail
     @Bindable var feature: DetailModel
     @State private var sheet: Sheet?
+    @State private var selectedCredit: LocalizationCredit?
 
     var body: some View {
         GeometryReader { geometry in
@@ -70,11 +71,13 @@ private struct DetailContent: View {
                             ScrollView(.horizontal) {
                                 LazyHStack(alignment: .top, spacing: 20) {
                                     ForEach(detail.credits) { person in
-                                        VStack(spacing: 8) {
-                                            AccountAvatar(address: nil, name: person.name, size: 78)
-                                            Text(person.name).font(.subheadline).lineLimit(2)
-                                            Text(person.role.label).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                        }.multilineTextAlignment(.center).frame(width: 110)
+                                        Button { selectedCredit = person } label: {
+                                            VStack(spacing: 8) {
+                                                AccountAvatar(address: nil, name: person.name, size: 78)
+                                                Text(person.name).font(.subheadline).lineLimit(2)
+                                                Text(person.role.label).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                            }.multilineTextAlignment(.center).frame(width: 110)
+                                        }.buttonStyle(.plain)
                                     }
                                 }.padding(.horizontal, 24)
                             }.scrollIndicators(.hidden)
@@ -103,11 +106,18 @@ private struct DetailContent: View {
                 ShareLink(item: detail.websiteURL) { Label("Падзяліцца", systemImage: "square.and.arrow.up") }
             }
         }
+        .navigationDestination(item: $selectedCredit) { person in
+            BrowseView(mode: .credit(CatalogKind(rawValue: detail.mediaType) ?? .anime, person))
+        }
         .sheet(item: $sheet) { selection in
             NavigationStack {
                 Group {
                     switch selection {
-                    case .information: DetailInformation(detail: detail)
+                    case .information:
+                        DetailInformation(detail: detail) { person in
+                            sheet = nil
+                            selectedCredit = person
+                        }
                     case .account: SettingsView()
                     }
                 }
@@ -122,8 +132,10 @@ private struct DetailContent: View {
                 LinearGradient(stops: [.init(color: Color.appBackground.opacity(0.2), location: 0), .init(color: .clear, location: 0.25), .init(color: Color.appBackground.opacity(0.65), location: 0.72), .init(color: .appBackground, location: 1)], startPoint: .top, endPoint: .bottom)
                 VStack(spacing: 16) {
                     Text(detail.name).font(.largeTitle.bold()).multilineTextAlignment(.center).lineLimit(3)
-                    Text(([CatalogKind(rawValue: detail.mediaType)?.label ?? detail.mediaType] + (detail.genres ?? []).prefix(2).map(metadataLabel)).joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    HStack(spacing: 12) {
+                        MediaIndicators(card: detail.card)
+                        Text((detail.genres ?? []).prefix(2).map(metadataLabel).joined(separator: " · "))
+                    }.font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     HStack(spacing: 12) {
                         if detail.canContinue {
                             Button { Task { await feature.open() } } label: {
@@ -139,19 +151,23 @@ private struct DetailContent: View {
                             .buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large).tint(.primary).disabled(feature.busy)
                             .accessibilityLabel(detail.favorite == true ? "У абраным" : "У абранае")
                     }
-                    Menu {
-                        if feature.authenticated {
-                            ForEach(feature.marks) { status in
-                                Button { Task { await feature.setMark(status) } } label: {
-                                    Text(status.label)
-                                    if detail.mark?.status == status || (detail.mark == nil && status == .notselected) { Image(systemName: "checkmark") }
-                                }.accessibilityIdentifier("title-status-" + status.rawValue)
-                            }
-                        } else { Button("Увайсці, каб задаць статус") { sheet = .account } }
-                    } label: {
-                        Label(detail.mark?.status?.label ?? "Мой статус", systemImage: "checklist").font(.subheadline.weight(.semibold))
-                            .opacity(feature.action == .mark ? 0 : 1).overlay { if feature.action == .mark { ProgressView() } }
-                    }.buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(feature.busy).accessibilityIdentifier("title-status")
+                    HStack(spacing: 12) {
+                        Menu {
+                            if feature.authenticated {
+                                ForEach(feature.marks) { status in
+                                    Button { Task { await feature.setMark(status) } } label: {
+                                        Text(status.label)
+                                        if detail.mark?.status == status || (detail.mark == nil && status == .notselected) { Image(systemName: "checkmark") }
+                                    }.accessibilityIdentifier("title-status-" + status.rawValue)
+                                }
+                            } else { Button("Увайсці, каб задаць статус") { sheet = .account } }
+                        } label: {
+                            Label(detail.mark?.status?.label ?? "Мой статус", systemImage: "checklist").font(.subheadline.weight(.semibold))
+                                .opacity(feature.action == .mark ? 0 : 1).overlay { if feature.action == .mark { ProgressView() } }
+                        }.buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(feature.busy).accessibilityIdentifier("title-status")
+                        RatingMenu(feature: feature, detail: detail) { sheet = .account }
+                            .buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
+                    }
                     if detail.mediaType == "books" || detail.mediaType == "games" {
                         Link("Адкрыць на \(AnibelApp.displayName)", destination: detail.websiteURL).buttonStyle(.bordered).buttonBorderShape(.capsule)
                     }
@@ -168,6 +184,9 @@ private struct DetailContent: View {
                     }.font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24)
             }.buttonStyle(.plain).accessibilityIdentifier("detail-summary")
+            DiscussionLink(detail: detail)
+                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                .padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
     @ViewBuilder private func episodeSection(_ detail: MediaDetail) -> some View {

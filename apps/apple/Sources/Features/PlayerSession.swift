@@ -38,6 +38,10 @@ final class PlayerSession: Identifiable {
     var outputSize = CGSize(width: 1280, height: 720)
     private(set) var presentationSize = CGSize(width: 16, height: 9)
     private let core: CoreClient
+    private let source: AVURLAsset
+    // The resource loader holds its delegate weakly.
+    private var playlist: FixedQualityPlaylist?
+    private var qualityTask: Task<Void, Never>?
     private let subtitles = ASSRenderer()
     private var sequence: UInt64 = 0
     private var timeObserver: Any?
@@ -52,13 +56,14 @@ final class PlayerSession: Identifiable {
         self.opened = opened
         self.title = title
         self.episodeTitle = episode.title ?? episode.name
-        self.player = AVPlayer(url: url)
+        self.source = AVURLAsset(url: url)
+        self.player = AVPlayer()
         #if !os(iOS)
         self.player.allowsExternalPlayback = false
         #endif
     }
 
-    static func open(core: CoreClient, episode: Episode, mediaId: String, title: String) async throws -> PlayerDestination {
+    static func open(core: CoreClient, episode: Episode, mediaId: String, title: String, preferredHeight: CGFloat? = nil) async throws -> PlayerDestination {
         guard let address = episode.url else { throw CoreFailure(code: "not_found", message: "No source") }
         let opened: PlaybackOpen = try await core.call(.playbackOpen, ["url": .string(address), "episodeId": .string(episode.id), "episodeType": .string(episode.type ?? "sub"), "preferDash": .bool(false)])
         if opened.intent.kind == .embed, let url = DrivePreview.url(for: opened.intent.pageUrl) {
@@ -76,7 +81,7 @@ final class PlayerSession: Identifiable {
             }
             let session = PlayerSession(core: core, opened: opened, title: title, episode: episode, url: url)
             allocated = session
-            try await session.prepare()
+            try await session.prepare(preferredHeight: preferredHeight)
             try Task.checkCancellation()
             let _: CoreStatus = try await core.call(.rememberEpisode, ["mediaId": .string(mediaId), "episodeId": .string(episode.id), "episodeType": .string(episode.type ?? "sub")])
             try Task.checkCancellation()
@@ -99,17 +104,23 @@ final class PlayerSession: Identifiable {
         }.value
     }
 
-    private func prepare() async throws {
+    private func prepare(preferredHeight: CGFloat?) async throws {
         #if os(iOS) || os(tvOS)
         try await PlaybackAudioSession.activate(true)
         #endif
-        guard let item = player.currentItem else { throw CoreFailure(code: "playback", message: "No player item") }
-        let asset = item.asset
-        let audible = try await asset.loadMediaSelectionGroup(for: .audible)
-        embeddedGroup = try? await asset.loadMediaSelectionGroup(for: .legible)
-        qualities = await PlaybackQuality.choices(for: asset, core: core)
+        qualities = await PlaybackQuality.choices(for: source, core: core)
         try Task.checkCancellation()
-        audioGroup = audible
+        if let preferredHeight, !usesAirPlay, let choice = qualities.first(where: { $0.height == preferredHeight }) {
+            do { try await install(choice) }
+            catch {
+                try Task.checkCancellation()
+                try await install(.automatic)
+            }
+        } else {
+            try await install(.automatic)
+        }
+        guard let item = player.currentItem else { throw CancellationError() }
+        let audible = audioGroup
         let options = audible?.options ?? []
         let audio = options.enumerated().map { index, option in
             JSONValue.object(["id": .integer(Int64(index + 1)), "lang": .string(option.extendedLanguageTag ?? ""), "title": .string(option.displayName)])
@@ -140,9 +151,13 @@ final class PlayerSession: Identifiable {
                 self.report(.position)
             }
         }
-        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+    }
+
+    private func observeEnd(of item: AVPlayerItem) {
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self, weak item] _ in
             Task { @MainActor in
-                guard let self, self.phase != .closed else { return }
+                guard let self, self.phase != .closed, self.player.currentItem === item else { return }
                 self.phase = .ended
                 self.report(.ended)
             }
@@ -174,10 +189,70 @@ final class PlayerSession: Identifiable {
         }
     }
 
+    var usesAirPlay: Bool {
+        #if os(iOS)
+        player.isExternalPlaybackActive || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        #else
+        false
+        #endif
+    }
+
     func selectQuality(_ option: PlaybackQuality) {
-        guard phase != .closed, let item = player.currentItem, qualities.contains(option) else { return }
-        option.apply(to: item)
-        quality = option
+        guard phase != .closed, qualities.contains(option) else { return }
+        qualityTask?.cancel()
+        guard option != quality else { qualityTask = nil; return }
+        qualityTask = Task {
+            do { try await install(option) }
+            catch {
+                guard !Task.isCancelled else { return }
+                failure = "Не ўдалося змяніць якасць відэа."
+            }
+            if !Task.isCancelled { qualityTask = nil }
+        }
+    }
+
+    // Load the new tracks while the current item keeps playing. Switch only
+    // when the replacement is usable, without opening a second core session.
+    private func install(_ choice: PlaybackQuality) async throws {
+        let loader: FixedQualityPlaylist?
+        if case .fixed(_, let resolution) = choice {
+            loader = try await FixedQualityPlaylist.load(from: source.url, resolution: resolution)
+        } else {
+            loader = nil
+        }
+        let asset = loader?.makeAsset() ?? source
+        let audible = try await asset.loadMediaSelectionGroup(for: .audible)
+        let legible = try await asset.loadMediaSelectionGroup(for: .legible)
+        try Task.checkCancellation()
+        guard phase != .closed, loader == nil || !usesAirPlay else { throw CancellationError() }
+        let item = AVPlayerItem(asset: asset)
+        if case .bitRateLimit(_, let limit) = choice { item.preferredPeakBitRate = limit }
+
+        let rate = player.rate
+        if let current = player.currentItem {
+            for (old, new) in [(audioGroup, audible), (embeddedGroup, legible)] {
+                guard let old, let new else { continue }
+                let selected = current.currentMediaSelection.selectedMediaOption(in: old)
+                let replacement = selected.flatMap { new.mediaSelectionOption(withPropertyList: $0.propertyList()) }
+                if selected != nil && replacement == nil { throw URLError(.resourceUnavailable) }
+                item.select(replacement, in: new)
+            }
+            #if os(tvOS)
+            item.externalMetadata = current.externalMetadata
+            #endif
+            let position = current.currentTime()
+            if position.isNumeric, position.seconds > 0 {
+                item.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+            }
+        }
+        playlist = loader
+        audioGroup = audible
+        embeddedGroup = legible
+        observeEnd(of: item)
+        player.replaceCurrentItem(with: item)
+        if rate != 0 { player.rate = rate }
+        quality = choice
+        failure = nil
     }
 
     func selectSubtitle(_ option: Subtitle) {
@@ -283,13 +358,16 @@ final class PlayerSession: Identifiable {
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
         if let positionObserver { player.removeTimeObserver(positionObserver); self.positionObserver = nil }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver); self.endObserver = nil }
+        qualityTask?.cancel()
         subtitleTask?.cancel()
+        await qualityTask?.value
         await subtitleTask?.value
         await renderTask?.value
         subtitleImage = nil
         report(.close)
         await reportTask?.value
         player.replaceCurrentItem(with: nil)
+        playlist = nil
         #if os(iOS) || os(tvOS)
         try? await PlaybackAudioSession.activate(false)
         #endif
@@ -320,6 +398,9 @@ struct PlayerScreen: View {
             video.background(.black).ignoresSafeArea()
             #if os(iOS)
             PlayerControls(session: session, close: close)
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+                    if session.usesAirPlay { session.selectQuality(.automatic) }
+                }
             #else
             errorMessage
             #endif

@@ -15,8 +15,7 @@ struct TVDetailView: View {
                     VStack(alignment: .leading, spacing: 24) {
                         TVBannerTitle(name: detail.name)
                         HStack(spacing: 24) {
-                            Text(CatalogKind(rawValue: detail.mediaType)?.label ?? detail.mediaType)
-                            if let version = detail.card.versionLabel { Text(version) }
+                            MediaIndicators(card: detail.card)
                             if let year = detail.year { Text(String(year)) }
                             if let rating = detail.rating {
                                 Label(rating.formatted(.number.precision(.fractionLength(1))), systemImage: "star.fill")
@@ -73,6 +72,7 @@ struct TVDetailView: View {
             } label: {
                 let favorite = detail.favorite == true
                 Label(favorite ? "У абраным" : "У абранае", systemImage: favorite ? "checkmark" : "plus")
+                    .labelStyle(.iconOnly)
             }
             if feature.authenticated {
                 Menu {
@@ -93,6 +93,8 @@ struct TVDetailView: View {
             } label: {
                 Label("Інфармацыя", systemImage: "info.circle")
             }.accessibilityIdentifier("detail-information")
+            DiscussionLink(detail: detail)
+            RatingMenu(feature: feature, detail: detail) { showLogin = true }
             if feature.busy { ProgressView() }
         }
         .disabled(feature.busy)

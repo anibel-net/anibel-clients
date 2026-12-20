@@ -29,20 +29,25 @@ struct CoverImage: View {
                         }
                     }
                 }
-            }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
+            }.frame(width: geometry.size.width, height: geometry.size.height).clipped().contentShape(Rectangle()).accessibilityHidden(true)
         }
     }
 }
 
-// One clock per update row. Mixed rows and catalog results keep their format label.
+// One clock per update row. Mixed rows and catalog results show format icons.
 enum PosterBadge {
     case format
-    case updated(Date)
+    case updated(Date, section: UpdateKind)
 
     func label(for card: MediaCard) -> String? {
         switch self {
-        case .format: card.badge
-        case .updated(let date): card.releaseLabel(at: date)
+        case .format: return card.badge
+        case .updated(let date, let section):
+            let dateLabel = card.releaseLabel(at: date)
+            if section == .cinema, let version = card.versionLabel {
+                return [dateLabel, version].compactMap { $0 }.joined(separator: ", ")
+            }
+            return dateLabel
         }
     }
 }
@@ -53,10 +58,77 @@ struct PosterBadges<Content: View>: View {
 
     var body: some View {
         if let section, section != .all {
-            TimelineView(.periodic(from: .now, by: 60)) { tick in content(.updated(tick.date)) }
+            TimelineView(.periodic(from: .now, by: 60)) { tick in content(.updated(tick.date, section: section)) }
         } else {
             content(.format)
         }
+    }
+}
+
+extension CatalogKind {
+    var symbol: String {
+        switch self {
+        case .anime: "sparkles"
+        case .cinema: "film.fill"
+        case .manga: "book.pages.fill"
+        case .books: "books.vertical.fill"
+        case .games: "gamecontroller.fill"
+        }
+    }
+}
+
+struct MediaIndicators: View {
+    let card: MediaCard
+    var showType = true
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if showType, let kind = CatalogKind(rawValue: card.mediaType) {
+                Image(systemName: kind.symbol).accessibilityLabel(kind.label)
+            }
+            ForEach(card.versions) { version in
+                Image(systemName: version == .dub ? "mic.fill" : "captions.bubble.fill")
+                    .accessibilityLabel(version.label)
+            }
+        }
+    }
+}
+
+struct PosterArtwork: View {
+    let card: MediaCard
+    let badge: PosterBadge
+
+    var body: some View {
+        Color.clear.aspectRatio(2 / 3, contentMode: .fit)
+            .fixedSize(horizontal: false, vertical: true)
+            .overlay { CoverImage(address: card.poster) }
+            .overlay(alignment: .topLeading) {
+                Group {
+                    switch badge {
+                    case .format: MediaIndicators(card: card)
+                    case .updated(let date, let section):
+                        let label = card.releaseLabel(at: date)
+                        let versions = section == .cinema && !card.versions.isEmpty
+                        if label != nil || versions {
+                            HStack(spacing: 7) {
+                                if let label { Text(label) }
+                                if versions { MediaIndicators(card: card, showType: false) }
+                            }
+                        }
+                    }
+                }
+                .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                .foregroundStyle(.white)
+                #if os(tvOS)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(.black.opacity(0.78), in: .capsule).padding(14)
+                #else
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(.black.opacity(0.78), in: .capsule).padding(7)
+                #endif
+            }
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
     }
 }
 
@@ -64,11 +136,12 @@ struct PosterBadges<Content: View>: View {
 struct TitleGrid: View {
     let cards: [MediaCard]
     var section: UpdateKind?
+    var onAppear: (MediaCard) -> Void = { _ in }
     var body: some View {
         PosterBadges(section: section) { badge in
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 18)], alignment: .leading, spacing: 24) {
                 ForEach(cards) { card in
-                    TitleCard(card: card, badge: badge)
+                    TitleCard(card: card, badge: badge).onAppear { onAppear(card) }
                 }
             }
         }
@@ -82,21 +155,12 @@ struct TitleCard: View {
         let label = badge.label(for: card)
         NavigationLink(value: card) {
             VStack(alignment: .leading, spacing: 6) {
-                Color.clear.aspectRatio(2 / 3, contentMode: .fit)
-                    .overlay { CoverImage(address: card.poster) }
-                    .overlay(alignment: .topLeading) {
-                        if let label {
-                            Text(label)
-                                .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                                .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 4)
-                                .background(.black.opacity(0.78), in: .capsule).padding(7)
-                        }
-                    }
+                PosterArtwork(card: card, badge: badge)
                     .clipShape(.rect(cornerRadius: 12))
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)) }
                 Text(card.name).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true).frame(maxWidth: .infinity, alignment: .leading)
-                if let update = card.updateLabel { Text(update).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                else if !card.subtitle.isEmpty { Text(card.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                Text(card.updateLabel ?? card.subtitle).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1, reservesSpace: true)
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)

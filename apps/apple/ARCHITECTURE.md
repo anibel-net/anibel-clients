@@ -1,16 +1,14 @@
 # Apple client plan
 
-Status: design baseline and distribution research, checked on 2026-10-18.
-The first SwiftUI client, shared Rust binding, native player, subtitle renderer
-and local build/package scripts are implemented. See [README.md](README.md) for
-current features, setup and checks. Sections below also describe later work;
-they do not imply feature parity or a published release.
+The SwiftUI client, Rust binding, native player, subtitle renderer and
+release workflow are implemented. See [README.md](README.md) for features,
+setup and tests. Some sections describe future distribution options.
 
 The subtitle libraries use five checksum-verified local XCFrameworks instead of
 a Swift package checkout. This adds an explicit setup step and avoids a second
 package cache. The initial C binding uses one serial worker for simple lifetime
 and shutdown ordering; independent native calls run in sequence. Rust's internal
-workers remain separate. Mac updates are still manual. No release is published.
+workers remain separate. Mac updates are manual.
 
 ## Decision
 
@@ -79,7 +77,7 @@ free Apple Account in Xcode.
   not establish full playback support.
 - The Apple workflow checks Rust, native Mac tests, simulator builds and
   [install packages](README.md#ci-downloads-and-local-packages).
-  It does not publish releases.
+  A separate tag job prepares an Apple release draft.
 
 ## Project layout
 
@@ -126,11 +124,13 @@ Only tvOS embeds the [Top Shelf provider](https://developer.apple.com/documentat
 The app and extension depend on the same Rust build target. Each links the
 static library and uses the Swift command binding. The extension uses a separate
 cache and a guest session. It cannot read the viewer's credentials or history.
-It takes up to 12 distinct titles with HTTPS posters from 24 public updates.
-When no cards are available, it returns no content and the static art remains
-available. tvOS controls when to request new content.
+It requests up to 12 public slides with `slider` and keeps distinct title links
+with HTTPS artwork. A `TVTopShelfInsetContent` slideshow begins with the app
+artwork. tvOS advances between pictures while the icon has focus. If there are
+no usable slides, tvOS shows the static app artwork.
 
-Each poster opens `anibel-net://title/<type>/<slug>`. Both targets validate
+The app artwork links to `anibel-net://home`. Each featured picture opens
+`anibel-net://title/<type>/<slug>`. Both targets validate
 the route with `TVTitleLink`. The main app uses its own session to open the
 title. A new link replaces the previous detail stack. Back returns to the app.
 
@@ -158,10 +158,9 @@ and episode lists create cells as they come into view.
   Mac, a heading opens the full paged grid.
 - A row with a single category shows the update time on the poster. One clock
   per visible row updates the labels each minute. The site and app use Minsk
-  dates. Missing times leave the artwork clear. Mixed rows and catalog cards
-  show sub/dub availability or media type. Episode and chapter numbers appear
-  below the title. Images are constrained
-  to their allocated bounds so source image dimensions cannot change poster size.
+  dates. Mixed rows and catalog cards use accessible icons for the media type
+  and available translations. Episode and chapter numbers appear below the
+  title. A 2:3 frame defines the poster size before artwork loads.
   Metadata labels include the Android Belarusian names and aliases.
 - Details use large artwork, a main content action, horizontal episode cards,
   related rows, translation credits and title information. The fetched title
@@ -172,6 +171,15 @@ and episode lists create cells as they come into view.
   On TV a segmented picker shows all available versions together. The picker
   stays focused during a switch. The core supplies the valid choices for each
   title. A single version needs only a text label.
+- Title information uses focusable text blocks on TV. A staff name opens the
+  same catalog with the role and person selected. Moving near the end of the
+  grid requests the next page. On iPhone and Mac, visible cells trigger this
+  request. On TV, poster focus triggers it. Failed requests have a retry action.
+- Guests can read threaded comments. The signed-in account posts with
+  `addComment` when `disableComments` permits it. `comments` pages count roots,
+  so replies do not advance the offset. The editor keeps its text after errors.
+  `setRating` updates the personal score only after confirmation. The public
+  average and the user's score are separate.
 - Search uses real genre filters and artwork from the trending feed. A tile
   opens the shared filtered catalog. Missing artwork uses a native placeholder.
 - On iPhone and Mac, catalog types use a segmented control. A filter sheet exposes format, year,
@@ -210,16 +218,13 @@ and episode lists create cells as they come into view.
 
 ### Native image cache
 
-Xcode 27 is required to compile the current image view. On OS 27 and later,
-[`AsyncImage`](https://developer.apple.com/documentation/swiftui/asyncimage) uses
-one native `URLSession` through
-[`asyncImageURLSession`](https://developer.apple.com/documentation/swiftui/view/asyncimageurlsession(_:)).
-Its `URLCache` has 16 MiB of memory and 64 MiB of disk capacity. Requests prefer
-cached data and load missing data. The system owns disk storage and removal.
-An image replaced at the same URL can remain unchanged until the user clears the
-cache or the system removes it. Account Settings clears both the core API cache
-and this image cache. Older supported OSs retain standard `AsyncImage` behavior.
-There is no external image dependency or separate native image file store.
+All platforms use `RemoteImage`. Recent decoded frames come from an
+`NSCache` with a 96 MiB cost limit and a 192 item limit. Back navigation
+can display these images in the first layout. Views share a pending download
+by URL. ImageIO decodes the bytes off the main actor. A shared `URLCache`
+stores up to 16 MiB in memory and 64 MiB on disk. At a stable URL a replaced
+image can stay visible until eviction. Clear Cache cancels pending image work
+and clears the image caches and the core API cache.
 
 ## Ownership and state
 
@@ -325,11 +330,20 @@ player during view updates and seeks. It closes the old session before another
 can start. libass draws subtitles in the video area beneath the controls.
 Changing tracks also refreshes the current frame while paused.
 
-AVFoundation reports the HLS variants. The `videoQualities` command provides
-the order and labels. The app offers distinct limits when two or more choices
-exist. A resolution limit still permits bitrate adaptation. Streams that expose
-only bitrates use a peak bitrate limit. Automatic clears both limits on the
-current player item. This preserves playback position and track selections.
+AVFoundation reports the HLS variants. The core command `videoQualities`
+supplies their order and labels. A maximum resolution still lets AVPlayer
+choose lower variants. To select an exact resolution, `FixedQualityPlaylist`
+keeps just that size in the multivariant playlist. An AVAsset resource loader
+serves the filtered text from memory. The audio and subtitle groups stay in
+the playlist. AVPlayer fetches the child playlists and video directly.
+The player can still adapt between streams of the same size. A slow network
+can cause buffering. If only bitrates are available, the menu offers limits.
+
+Switching replaces the item on the same player, preserves the selected tracks,
+position and rate, and keeps the same Rust playback session. Automatic mode
+uses the original asset. AirPlay requires the original remote URL and switches
+to automatic mode. The app remembers the selected height for later episodes
+when available until the app exits. Tests check actual decoded pixel buffers.
 
 On iOS, [AVRoutePickerView](https://developer.apple.com/documentation/avkit/avroutepickerview)
 prioritizes video devices. The app keeps the controls visible while the picker
@@ -515,7 +529,7 @@ loss of that key can require users to install a new app manually. Keep a secure
 backup. An automatic updater must verify signatures; a SHA-256 file on the same
 download page is only a file-integrity check.
 
-## CI and future releases
+## CI and releases
 
 [Apple CI](../../.github/workflows/apple.yml) runs three jobs on GitHub's
 [Xcode 27 image](https://github.com/actions/runner-images/issues/15397).
@@ -524,41 +538,31 @@ DMG and checks the app signature and both CPU types in the extracted ZIP.
 Each device job compiles its simulator target, builds an unsigned IPA and
 checks the extracted device bundle. Only tvOS includes the Top Shelf extension.
 The extension must match the parent app ID and version. Package checks run
-on pull requests too. Only pushes to main and manual runs upload artifacts.
-Each artifact includes SHA-256 checksums, an installation guide and notices
-from the Apple libraries and the Rust dependencies selected for that platform.
-The workflow has read access to repository contents and no signing credentials.
+on pull requests too. Pushes and manual runs upload the packages for 14 days.
+Each build job has read access and runs without signing credentials.
 
-### Future tagged releases
+### Tagged releases
 
-Use a new Apple tag family, proposed as `apple-vX.Y.Z` and
-`apple-vX.Y.Z-beta.N`. Keep one Apple version file for `MARKETING_VERSION` and
-`CURRENT_PROJECT_VERSION`; a release tag supplies checked overrides. Use an
-increasing build number and never replace a published version's files.
+Use an increasing build number in `Config/Shared.xcconfig`. Push an
+`apple-vX.Y.Z` tag matching `MARKETING_VERSION` and include Belarusian release
+notes in `releases/X.Y.Z.md`. After all three build jobs pass, the tag job
+downloads their artifacts. It checks the version, build number, package
+checksums, installation guide and notices. The source archive contains
+checksum-verified subtitle library sources and [build instructions](RELINK.md).
 
-Proposed assets:
+Only this job can write a draft to GitHub Releases. Check the files and publish
+the draft manually. Never replace files in a published release.
 
 ```text
 Anibel.Net-VERSION-macOS-universal.dmg
 Anibel.Net-VERSION-macOS-universal.zip
-Anibel.Net-VERSION-ios-unsigned.ipa       optional, after install-tool checks
-Anibel.Net-VERSION-tvos-unsigned.ipa      optional, after install-tool checks
+Anibel.Net-VERSION-ios-unsigned.ipa
+Anibel.Net-VERSION-tvos-unsigned.ipa
+INSTALL.md
+Notices.zip
+Subtitle-sources.zip
 SHA256SUMS
-third-party-notices.txt
 ```
-
-The universal Mac app includes ARM64 and Intel code. Publish Intel support only
-after a runtime check; an Intel slice compiled on Apple silicon is not that check.
-Keep source revisions and build tool versions with release records. Keep debug
-symbols as bounded release support artifacts, outside Git source history.
-
-A future release job could use the checked outputs to prepare a draft. The
-current workflow creates no tags or GitHub releases.
-
-Use public release assets for anonymous downloads. If source is private, use a
-separate public release repository, as the current clients permit. Keep release
-credentials in CI only. Never put a GitHub token into the app. Release notes
-remain Belarusian only. Preserve all bundled dependency notices.
 
 Use one reusable Rust target directory and default Xcode Derived Data. Build only
 needed architectures in local work. Remove temporary DMG folders, mounted images
@@ -625,6 +629,21 @@ request and must not change production data.
 
 ## Playback checks, 2026-12-20
 
+Build 5 passed 20 Mac tests, 14 tvOS simulator tests and 5 iPhone simulator
+tests. The UI tests used local accounts and fixtures. Release packages passed
+the local checks. Both slices of the Mac app launched on Apple silicon, with
+Rosetta for x86_64. The iPhone and Apple TV reported the installed build.
+The Apple TV opened Home with live artwork. The simulator rotated the Top
+Shelf pictures and opened a selected title.
+
+On three public HLS streams, decoded frames could stay at 360p with the
+previous maximum resolution set to 1080p. The filtered playlists produced
+1440 × 1080 for one 4:3 title and 1920 × 1080 for both widescreen titles.
+The 4:3 source metadata reported 768 × 576 before server scaling. These checks
+used AVPlayer on Mac. The resolution alone cannot establish image detail.
+
+### Earlier Apple TV checks
+
 Xcode 27.3 built the universal Mac app and unsigned iOS and tvOS device apps.
 Mac tests passed with local fixtures, including two HLS variants, embedded
 and external subtitles, release times and repeated Drive previews.
@@ -662,7 +681,7 @@ verified on the TV. The AirPlay checks cover the button only.
 - Local packaging produces a universal Mac DMG/ZIP and separate unsigned device
   IPAs. No release was uploaded or published.
 
-Intel runtime behavior, live source playback on iPhone,
+Physical Intel hardware, live source playback on iPhone,
 free-team profile renewal, third-party IPA signing and replacing a downloaded
 Mac app remain unchecked. Background downloads and automatic updates remain
 later work. The current app does not claim those paths work from compilation.

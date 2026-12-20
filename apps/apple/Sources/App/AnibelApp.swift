@@ -48,6 +48,7 @@ final class AppModel {
     var session: Session?
     var accountNotice: String?
     private var playback = Playback.idle
+    private var preferredHeight: CGFloat?
     var destination: PlayerDestination? { if case .active(let value) = playback { value } else { nil } }
     var player: PlayerSession? { if case .video(let session) = destination { session } else { nil } }
     private var credentials: CredentialStore.Type? { Self.fixtureDirectory == nil ? CredentialStore.self : nil }
@@ -122,7 +123,7 @@ final class AppModel {
                 selected = episode
             }
             try Task.checkCancellation()
-            let target = try await PlayerSession.open(core: core, episode: selected, mediaId: detail.mediaId, title: detail.name)
+            let target = try await PlayerSession.open(core: core, episode: selected, mediaId: detail.mediaId, title: detail.name, preferredHeight: preferredHeight)
             playback = .active(target)
         }
         playback = .opening(opening)
@@ -152,6 +153,7 @@ final class AppModel {
 
     func closePlayer(_ session: PlayerSession) async {
         guard player === session, session.phase != .closed else { return }
+        if !session.qualities.isEmpty, !session.usesAirPlay { preferredHeight = session.quality.height }
         await session.close()
         playback = .idle
     }
@@ -204,6 +206,7 @@ struct AppRoot: View {
         }
         #if os(tvOS)
         .onOpenURL { url in
+            if url == TVTitleLink.home { topShelf = nil; return }
             guard let title = TVTitleLink(url: url) else { return }
             topShelf = title
             model.stopPlaybackForNavigation()
