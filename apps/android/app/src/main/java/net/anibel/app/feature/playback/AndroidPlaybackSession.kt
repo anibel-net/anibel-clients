@@ -45,7 +45,7 @@ internal class AndroidPlaybackSession(
         val canSelect get() = this != Loading && this != Unavailable
     }
 
-    var upscale by mutableStateOf(Upscale.Direct)
+    var upscale by mutableStateOf<Upscale>(Upscale.Direct)
         private set
     private var filter: Anime4K? = null
 
