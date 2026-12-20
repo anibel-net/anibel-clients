@@ -30,8 +30,8 @@ in Caches. The OS can remove local history.
 
 ### Sharpen soft video
 
-In build 7, open the gear menu on iPhone or the quality menu on Mac and
-choose **Anime4K**. On Apple TV, open the sparkles menu. Select the best
+In build 7 or later, open the gear menu on iPhone or the quality menu on
+Mac and choose **Anime4K**. On Apple TV, open the sparkles menu. Select the best
 source quality first. Enhancement starts off. Try **Anime4K 2×** for line
 art, **2× · Дэталі** for finer detail or **2× · Рэзкасць** for a softer
 source. **Anime4K 4×** applies two 2× models in sequence. It needs the

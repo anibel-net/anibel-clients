@@ -427,7 +427,12 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         guard ProcessInfo.processInfo.environment["ANIBEL_FIXTURE_SERVER"] == "1" else { throw XCTSkip("Start the local fixture server") }
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8774/poster.png?cache-check=" + UUID().uuidString))
         let request = ImageLoading.request(url)
-        defer { ImageLoading.clear() }
+        let configuration = ImageLoading.session.configuration
+        XCTAssertNil(configuration.httpCookieStorage)
+        XCTAssertNil(configuration.urlCredentialStorage)
+        let cache = try XCTUnwrap(configuration.urlCache)
+        XCTAssertFalse(cache === URLCache.shared)
+        addTeardownBlock { await ImageLoading.clear() }
         XCTAssertNil(ImageLoading.cached(url))
         async let one = ImageLoading.load(url)
         async let two = ImageLoading.load(url)
@@ -437,17 +442,13 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         let (first, response) = try await ImageLoading.session.data(for: request)
         let count = try XCTUnwrap((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Fixture-Image-Request"))
         let deadline = Date().addingTimeInterval(2)
-        while ImageLoading.session.configuration.urlCache?.cachedResponse(for: request) == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while cache.cachedResponse(for: request) == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         let (second, reused) = try await ImageLoading.session.data(for: request)
         XCTAssertEqual(count, "1")
         XCTAssertEqual(first, second)
-        ImageLoading.clear()
+        await ImageLoading.clear()
         XCTAssertNil(ImageLoading.cached(url))
-        let clearedBy = Date().addingTimeInterval(2)
-        while ImageLoading.session.configuration.urlCache?.cachedResponse(for: request) != nil, Date() < clearedBy {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertNil(ImageLoading.session.configuration.urlCache?.cachedResponse(for: request))
+        XCTAssertNil(cache.cachedResponse(for: request))
         let (_, fresh) = try await ImageLoading.session.data(for: request)
         XCTAssertEqual((fresh as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Fixture-Image-Request"), "2")
         XCTAssertEqual((reused as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Fixture-Image-Request"), count, "The second image load reached the server")

@@ -34,7 +34,7 @@ final class SettingsModel {
         guard let core = model.core else { return }
         await perform {
             let _: CoreStatus = try await core.call(.clearCache)
-            ImageLoading.clear()
+            await ImageLoading.clear()
             return .cacheCleared
         }
     }

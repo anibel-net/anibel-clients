@@ -233,8 +233,10 @@ All platforms use `RemoteImage`. Recent decoded frames come from an
 can display these images in the first layout. Views share a pending download
 by URL. ImageIO decodes the bytes off the main actor. A shared `URLCache`
 stores up to 16 MiB in memory and 64 MiB on disk. At a stable URL a replaced
-image can stay visible until eviction. Clear Cache cancels pending image work
-and clears the image caches and the core API cache.
+image can stay visible until eviction. Clear Cache cancels pending image work,
+removes decoded images and waits for a reset of the artwork session. The
+session has its own cache and no cookie or credential store. The core clears
+its API cache separately.
 
 ## Ownership and state
 

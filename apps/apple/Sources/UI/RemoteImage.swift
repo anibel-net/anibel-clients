@@ -5,6 +5,9 @@ import SwiftUI
 enum ImageLoading {
     nonisolated static let session: URLSession = {
         let configuration = URLSessionConfiguration.default
+        // A reset must clear artwork only, never cookies or sign-in credentials.
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
         let directory = AppModel.fixtureDirectory ?? URL.cachesDirectory.appendingPathComponent("Anibel", isDirectory: true)
         configuration.urlCache = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 64 * 1024 * 1024,
                                           directory: directory.appendingPathComponent("Images", isDirectory: true))
@@ -64,11 +67,12 @@ enum ImageLoading {
         return image
     }
 
-    static func clear() {
+    static func clear() async {
         for task in pending.values { task.cancel() }
         pending.removeAll()
         decoded.removeAllObjects()
-        session.configuration.urlCache?.removeAllCachedResponses()
+        // Wait for the image session to discard pending writes and disk entries.
+        await session.reset()
     }
 }
 
