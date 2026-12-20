@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if !os(tvOS)
 struct DetailInformation: View {
     let detail: MediaDetail
     var body: some View {
@@ -8,9 +9,7 @@ struct DetailInformation: View {
                 if let genres = detail.genres, !genres.isEmpty { Text(genres.map(metadataLabel).joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary) }
                 if let text = detail.description?.plainText {
                     Text(text)
-                        #if !os(tvOS)
                         .textSelection(.enabled)
-                        #endif
                 }
                 DetailFacts(detail: detail)
                 if !detail.credits.isEmpty {
@@ -29,6 +28,8 @@ struct DetailInformation: View {
     }
 }
 
+#endif
+
 struct DetailFacts: View {
     let detail: MediaDetail
     var body: some View {
@@ -40,12 +41,16 @@ struct DetailFacts: View {
             if let country = detail.country, !country.isEmpty { fact("Краіна", Locale(identifier: "be").localizedString(forRegionCode: country) ?? country) }
             if let rating = detail.rating { fact("Рэйтынг", rating.formatted(.number.precision(.fractionLength(1))) + " / 10") }
             if let languages = detail.language, !languages.isEmpty {
-                Text("Мовы і версіі").font(.title2.bold()).padding(.top, 4)
+                Text(detail.hasEpisodes ? "Субцітры і агучка" : "Версіі").font(.title2.bold()).padding(.top, 4)
                 Text(languages.map(metadataLabel).joined(separator: " · ")).foregroundStyle(.secondary)
             }
         }
     }
     private func fact(_ name: String, _ value: String) -> some View {
+        #if os(tvOS)
+        LabeledContent(name, value: value).focusable()
+        #else
         VStack(alignment: .leading, spacing: 4) { Text(name).font(.subheadline); Text(value).font(.subheadline).foregroundStyle(.secondary) }
+        #endif
     }
 }

@@ -33,6 +33,7 @@ internal class CatalogTitle(val data: JSONObject) {
     val slug: String get() = data.optString("slug")
     val title: String get() = data.localized("title").ifBlank { slug }
     val poster: String? get() = data.text("poster")
+    val released: Long? get() = data.optLong("released").takeIf { it > 0 }
     val yearAndRating: String get() = listOfNotNull(data.text("year"),
         data.optDouble("rating").takeIf { it.isFinite() && it > 0 }?.let { "★ %.1f".format(it / 2) }).joinToString(" · ")
     val meta: String get() = listOf(keyLabel(type), yearAndRating).filter(String::isNotBlank).joinToString(" · ")

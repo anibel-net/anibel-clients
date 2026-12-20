@@ -36,6 +36,9 @@ case "$action" in
         xcodebuild "${build_args[@]}" build
         [[ "$action" == build ]] && exit 0
         app="$(product_path)"
+        bundle="${app##*/}"
+        name="${bundle%.app}"
+        [[ -d "$app" && "$bundle" == *.app && -n "$name" ]] || { echo 'Invalid app product' >&2; exit 1; }
         version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${app}/$([[ "$platform" == macos ]] && echo Contents/)Info.plist")
         output="$root/artifacts/apple/releases/$version-$platform"
         mkdir -p "$(dirname "$output")"
@@ -44,19 +47,25 @@ case "$action" in
         cleanup() { case "$staging" in "$root/artifacts/apple/"package.*) rm -rf "$staging" ;; *) echo 'Invalid staging path' >&2 ;; esac; }
         trap cleanup EXIT
         if [[ "$platform" == macos ]]; then
-            ditto "$app" "$staging/Anibel.app"
+            ditto "$app" "$staging/$bundle"
             ln -s /Applications "$staging/Applications"
-            hdiutil create -quiet -volname Anibel -srcfolder "$staging" -format UDZO "$output/Anibel-$version-macOS-universal.dmg"
-            ditto -c -k --keepParent "$app" "$output/Anibel-$version-macOS-universal.zip"
+            hdiutil create -quiet -volname "$name" -srcfolder "$staging" -format UDZO "$output/$name-$version-macOS-universal.dmg"
+            ditto -c -k --keepParent "$app" "$output/$name-$version-macOS-universal.zip"
         else
             mkdir -p "$staging/Payload"
-            ditto "$app" "$staging/Payload/Anibel.app"
-            rm -f "$staging/Payload/Anibel.app/embedded.mobileprovision"
-            rm -rf "$staging/Payload/Anibel.app/_CodeSignature"
-            if codesign -d "$staging/Payload/Anibel.app" 2>/dev/null; then
-                codesign --remove-signature "$staging/Payload/Anibel.app"
-            fi
-            ditto -c -k --keepParent "$staging/Payload" "$output/Anibel-$version-$platform-unsigned.ipa"
+            staged_app="$staging/Payload/$bundle"
+            ditto "$app" "$staged_app"
+            for component in "$staged_app"/PlugIns/*.appex "$staged_app"; do
+                [[ -d "$component" ]] || continue
+                [[ ! -L "$component" && "$(cd "$component" && pwd -P)" == "$(cd "$staging" && pwd -P)"/Payload/* ]] ||
+                    { echo 'Invalid staged bundle' >&2; exit 1; }
+                rm -f "$component/embedded.mobileprovision"
+                if codesign -d "$component" 2>/dev/null; then
+                    codesign --remove-signature "$component"
+                fi
+                rm -rf "$component/_CodeSignature"
+            done
+            ditto -c -k --keepParent "$staging/Payload" "$output/$name-$version-$platform-unsigned.ipa"
         fi
         ;;
     install)

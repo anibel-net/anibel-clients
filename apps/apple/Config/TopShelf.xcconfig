@@ -1,0 +1,12 @@
+#include "Shared.xcconfig"
+#include? "Local.xcconfig"
+PRODUCT_NAME = TopShelf
+PRODUCT_BUNDLE_IDENTIFIER = $(ANIBEL_BUNDLE_ID).TopShelf
+INFOPLIST_KEY_CFBundleDisplayName = Anibel.Net
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = TopShelf/Info.plist
+APPLICATION_EXTENSION_API_ONLY = YES
+SKIP_INSTALL = YES
+SUPPORTED_PLATFORMS = appletvos appletvsimulator
+SDKROOT = appletvos
+TARGETED_DEVICE_FAMILY = 3

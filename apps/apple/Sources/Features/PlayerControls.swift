@@ -166,15 +166,7 @@ struct PlayerControls: View {
                     }
                 } label: { Label("Аўдыя", systemImage: "waveform").frame(width: 44, height: 44) }
             }
-            Menu {
-                if session.player.isExternalPlaybackActive, !session.opened.subtitlePaths.isEmpty {
-                    Text("Субцітры бачныя толькі на гэтай прыладзе.")
-                }
-                Button { session.selectSubtitle(nil) } label: { Text("Без субцітраў"); if session.subtitleIndex == nil { Image(systemName: "checkmark") } }
-                ForEach(session.opened.subtitlePaths.indices, id: \.self) { index in
-                    Button { session.selectSubtitle(index) } label: { Text(session.subtitleLabel(index)); if session.subtitleIndex == index { Image(systemName: "checkmark") } }
-                }
-            } label: { Label("Субцітры", systemImage: "captions.bubble").frame(width: 44, height: 44) }
+            PlaybackMenus(session: session)
         }.labelStyle(.iconOnly).font(.title3).padding(.horizontal, 6).playbackGlass(in: .capsule)
     }
     private func time(_ seconds: Double) -> String {

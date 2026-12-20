@@ -16,6 +16,8 @@ query UpdatesQuery($type: UpdateType, $offset: Int!, $limit: Int!) {
       genres
       language
       updateType
+      released
+      date { created }
       num
     }
     totalDocs

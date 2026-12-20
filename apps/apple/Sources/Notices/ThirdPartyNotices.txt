@@ -1,4 +1,4 @@
-Anibel Apple client
+Anibel.Net Apple client
 
 Subtitle libraries are supplied by mpvkit/libass-build release 0.17.5,
 source revision e08eb5bb3be5137e845f781dc9477d1843f23261.

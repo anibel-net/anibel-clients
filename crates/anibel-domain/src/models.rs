@@ -52,6 +52,9 @@ pub struct MediaCard {
     pub language: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_type: Option<String>,
+    /// Time of this update in Unix milliseconds, independent of the title's year.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub released: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub num: Option<i64>,
 }

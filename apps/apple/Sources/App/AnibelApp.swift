@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct AnibelApp: App {
+    static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Anibel.Net"
+
     @State private var model = AppModel()
     @AppStorage("appearance") private var appearance = AppAppearance.system
     var body: some Scene {
@@ -35,7 +37,7 @@ enum LoadState<Value: Sendable>: Sendable {
 @MainActor @Observable
 final class AppModel {
     enum Startup { case idle, loading, ready(CoreClient), failed(String) }
-    private enum Playback { case idle, opening, active(PlayerSession) }
+    private enum Playback { case idle, opening(Task<Void, Error>), active(PlayerDestination) }
     #if DEBUG
     nonisolated static let fixtureDirectory = ProcessInfo.processInfo.environment["ANIBEL_TEST_DATA_DIR"]
         .map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -46,7 +48,8 @@ final class AppModel {
     var session: Session?
     var accountNotice: String?
     private var playback = Playback.idle
-    var player: PlayerSession? { if case .active(let session) = playback { session } else { nil } }
+    var destination: PlayerDestination? { if case .active(let value) = playback { value } else { nil } }
+    var player: PlayerSession? { if case .video(let session) = destination { session } else { nil } }
     private var credentials: CredentialStore.Type? { Self.fixtureDirectory == nil ? CredentialStore.self : nil }
     var core: CoreClient? { if case .ready(let core) = startup { core } else { nil } }
     func start() async {
@@ -109,8 +112,8 @@ final class AppModel {
 
     func openPlayer(for detail: MediaDetail, episode: Episode?) async throws {
         guard let core, case .idle = playback else { return }
-        playback = .opening
-        do {
+        let opening = Task { @MainActor in
+            try Task.checkCancellation()
             let selected: Episode
             if let episode { selected = episode }
             else {
@@ -118,11 +121,32 @@ final class AppModel {
                 guard let episode = value.episode else { throw CoreFailure(code: "not_found", message: "No episode") }
                 selected = episode
             }
-            let session = try await PlayerSession.open(core: core, episode: selected, mediaId: detail.mediaId, title: detail.name)
-            playback = .active(session)
+            try Task.checkCancellation()
+            let target = try await PlayerSession.open(core: core, episode: selected, mediaId: detail.mediaId, title: detail.name)
+            playback = .active(target)
+        }
+        playback = .opening(opening)
+        do {
+            try await withTaskCancellationHandler { try await opening.value } onCancel: { opening.cancel() }
         } catch {
             playback = .idle
-            throw error
+            if !opening.isCancelled { throw error }
+        }
+    }
+
+    func stopPlaybackForNavigation() {
+        switch playback {
+        case .idle: break
+        case .opening(let opening): opening.cancel()
+        case .active(let active): Task { await dismissPlayer(active) }
+        }
+    }
+
+    func dismissPlayer(_ target: PlayerDestination) async {
+        guard destination?.id == target.id else { return }
+        switch target {
+        case .video(let session): await closePlayer(session)
+        case .drive: playback = .idle
         }
     }
 
@@ -133,7 +157,7 @@ final class AppModel {
     }
 }
 
-private enum AppPage: String, CaseIterable, Identifiable {
+enum AppPage: String, CaseIterable, Identifiable {
     case home, catalog, search, library, settings
     var id: String { rawValue }
     var label: String {
@@ -146,12 +170,17 @@ private enum AppPage: String, CaseIterable, Identifiable {
 
 struct AppRoot: View {
     @Environment(AppModel.self) private var model
+    #if os(macOS)
     @State private var selection: AppPage? = .home
+    #elseif os(iOS)
     @State private var showSettings = false
+    #elseif os(tvOS)
+    @State private var topShelf: TVTitleLink?
+    #endif
     var body: some View {
         Group {
             switch model.startup {
-            case .idle, .loading: ProgressView("Адкрываем Anibel…")
+            case .idle, .loading: ProgressView("Адкрываем \(AnibelApp.displayName)…")
             case .failed(let message):
                 FailureView(message: message) { model.startup = .idle; Task { await model.start() } }
             case .ready:
@@ -159,37 +188,55 @@ struct AppRoot: View {
                 NavigationSplitView {
                     List(AppPage.allCases, selection: $selection) { page in
                         Label(page.label, systemImage: page.symbol).tag(page)
-                    }.navigationTitle("Anibel").navigationSplitViewColumnWidth(min: 180, ideal: 210)
+                    }.navigationTitle(AnibelApp.displayName).navigationSplitViewColumnWidth(min: 180, ideal: 210)
                 } detail: { page(selection ?? .home) }
+                #elseif os(tvOS)
+                TVNavigation(topShelf: $topShelf, content: page)
                 #else
                 TabView {
                     page(.home).tabItem { Label("Галоўная", systemImage: "house") }
                     page(.catalog).tabItem { Label("Каталог", systemImage: "square.grid.2x2") }
                     page(.library).tabItem { Label("Мая калекцыя", systemImage: "bookmark") }
                     page(.search).tabItem { Label("Пошук", systemImage: "magnifyingglass") }
-                    #if os(tvOS)
-                    page(.settings).tabItem { Label("Налады", systemImage: "gearshape") }
-                    #endif
                 }
                 #endif
             }
         }
+        #if os(tvOS)
+        .onOpenURL { url in
+            guard let title = TVTitleLink(url: url) else { return }
+            topShelf = title
+            model.stopPlaybackForNavigation()
+        }
+        #elseif os(iOS)
         .sheet(isPresented: $showSettings) { NavigationStack { SettingsView().toolbar { ToolbarItem(placement: .primaryAction) { Button("Закрыць", systemImage: "xmark") { showSettings = false } } } }.softScrollEdges() }
+        #endif
         #if os(macOS)
-        .sheet(item: playerSelection) { session in
-            PlayerScreen(session: session).softScrollEdges().interactiveDismissDisabled()
-        }
+        .sheet(item: playerSelection) { target in playerView(target).softScrollEdges() }
         #else
-        .fullScreenCover(item: playerSelection) { session in
-            PlayerScreen(session: session).interactiveDismissDisabled()
-        }
+        .fullScreenCover(item: playerSelection, content: playerView)
         #endif
     }
-    private var playerSelection: Binding<PlayerSession?> {
-        Binding(get: { model.player }, set: { value in
-            if value == nil, let session = model.player { Task { await model.closePlayer(session) } }
+
+    @ViewBuilder private func playerView(_ target: PlayerDestination) -> some View {
+        switch target {
+        case .video(let session):
+            PlayerScreen(session: session).interactiveDismissDisabled()
+        case .drive(let preview):
+            #if os(tvOS)
+            TVDrivePreview(preview: preview)
+            #else
+            DrivePreviewView(preview: preview)
+            #endif
+        }
+    }
+
+    private var playerSelection: Binding<PlayerDestination?> {
+        Binding(get: { model.destination }, set: { [target = model.destination] value in
+            if value == nil, let target { Task { await model.dismissPlayer(target) } }
         })
     }
+
     private func page(_ page: AppPage) -> some View {
         NavigationStack {
             Group {
@@ -205,21 +252,21 @@ struct AppRoot: View {
             .navigationTitle(page.label)
             .inlinePageTitle()
             #endif
-            .navigationDestination(for: MediaCard.self) { card in DetailView(card: card) }
+            .navigationDestination(for: MediaCard.self) { card in DetailView(card: card, model: model) }
+            #if os(iOS)
             .toolbar {
-                #if os(iOS)
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         if model.session?.authenticated == true {
-                            Button { showSettings = true } label: { Label(model.session?.username ?? "Anibel", systemImage: "checkmark.circle.fill") }
+                            Button { showSettings = true } label: { Label(model.session?.username ?? AnibelApp.displayName, systemImage: "checkmark.circle.fill") }
                         } else { Button("Увайсці", systemImage: "person.crop.circle") { showSettings = true } }
                         Divider()
                         Button("Налады ўліковага запісу", systemImage: "gearshape") { showSettings = true }
                     } label: { AccountAvatar(address: model.session?.avatar, name: model.session?.username) }
                         .accessibilityLabel("Уліковы запіс")
                 }
-                #endif
             }
+            #endif
         }
     }
 }

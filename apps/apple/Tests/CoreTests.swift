@@ -4,6 +4,111 @@ import CAnibelCore
 @testable import Anibel
 
 final class CoreTests: XCTestCase, @unchecked Sendable {
+    func testPostBadges() {
+        var card = MediaCard(mediaId: "a", mediaType: "anime", slug: "test", language: ["dub", "sub", "SUB"])
+        XCTAssertEqual(card.badge, "Субцітры · Агучка")
+        card.updateType = "DUB"
+        XCTAssertEqual(card.badge, "Агучка")
+        card.updateType = "SUB"
+        XCTAssertEqual(card.badge, "Субцітры")
+        for (kind, label) in [("manga", "Манга"), ("books", "Кніга"), ("games", "Гульня")] {
+            XCTAssertEqual(MediaCard(mediaId: "a", mediaType: kind, slug: "t", language: ["sub"]).badge, label)
+        }
+    }
+
+    func testReleaseLabelsUseMinskDaysAndDoNotRepeatTheSection() throws {
+        let now = try Date("2026-12-20T09:00:00Z", strategy: .iso8601)
+        var card = MediaCard(mediaId: "1", mediaType: "anime", slug: "film", updateType: "SUB")
+        let badge = PosterBadge.updated(now)
+        XCTAssertNil(badge.label(for: card))
+        card.released = 0
+        XCTAssertNil(badge.label(for: card))
+        for (age, label) in [(0, "Толькі што"), (59, "Толькі што"), (60, "1 хвіліну таму"),
+                             (3_599, "59 хвілін таму"), (3_600, "Сёння"), (43_200, "Сёння"),
+                             (43_201, "Учора"), (172_800, "2 дні таму"), (518_400, "6 дзён таму"),
+                             (604_800, "13.12.2026"), (-86_400, "21.12.2026")] {
+            card.released = (Int64(now.timeIntervalSince1970) - Int64(age)) * 1_000
+            XCTAssertEqual(badge.label(for: card), label)
+            XCTAssertEqual(PosterBadge.format.label(for: card), "Субцітры")
+        }
+        let midnight = try Date("2026-12-19T21:05:00Z", strategy: .iso8601)
+        card.released = Int64(midnight.timeIntervalSince1970 - 600) * 1_000
+        XCTAssertEqual(card.releaseLabel(at: midnight), "10 хвілін таму")
+    }
+
+    func testTopShelfLinksOnlyOpenTitles() throws {
+        let link = try XCTUnwrap(TVTitleLink(kind: "manga", slug: "Новы-твор_2"))
+        XCTAssertEqual(TVTitleLink(url: link.url), link)
+        for invalid in ["https://title/anime/book", "anibel-net://other/anime/x", "anibel-net://title/unknown/x",
+                        "anibel-net://title/anime/..", "anibel-net://title/anime/a%2Fb",
+                        "anibel-net://title/manga/title?extra=1", "anibel-net://title/anime/x/y"] {
+            XCTAssertNil(TVTitleLink(url: try XCTUnwrap(URL(string: invalid))))
+        }
+        XCTAssertNil(TVTitleLink(kind: "anime", slug: String(repeating: "a", count: 513)))
+    }
+
+    func testDrivePreviewKeepsOnlyThePublicFileAndResourceKey() {
+        for input in ["file/d/ID-test_1/view?usp=sharing", "uc?id=ID-test_1", "open?id=ID-test_1",
+                      "file/d/ID-test_1/preview"] {
+            XCTAssertEqual(DrivePreview.url(for: "https://drive.google.com/" + input)?.absoluteString,
+                           "https://drive.google.com/file/d/ID-test_1/preview")
+        }
+        XCTAssertEqual(DrivePreview.url(for: "https://drive.google.com/open?id=abc&foo=1&resourcekey=fixture")?.query,
+                       "resourcekey=fixture")
+        for invalid in ["http://drive.google.com/open?id=abc", "https://drive.google.com.example.org/open?id=abc",
+                        "https://example.org@drive.google.com/open?id=abc", "https://drive.google.com:123/open?id=abc",
+                        "https://drive.google.com/file/d/../preview", "https://drive.google.com/open?id=abc%2F123",
+                        "https://drive.google.com/file/d/ID/preview?resourcekey=%26"] {
+            XCTAssertNil(DrivePreview.url(for: invalid))
+        }
+    }
+
+    @MainActor func testDrivePreviewReleasesEachCorePlayer() async throws {
+        guard ProcessInfo.processInfo.environment["ANIBEL_FIXTURE_SERVER"] == "1" else { throw XCTSkip("Start the local fixture server") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = "http://127.0.0.1:8774"
+        let core = try await CoreClient.open(directory: directory, baseURL: server + "/graphql", videoBaseURL: server)
+        do {
+            let value: ContinueEpisode = try await core.call(.continueEpisode, ["mediaId": .string("media-3")])
+            let episode = try XCTUnwrap(value.episode)
+            // Opening more previews than the concurrent player limit must still work.
+            for _ in 0..<10 {
+                let target = try await PlayerSession.open(core: core, episode: episode, mediaId: "media-3", title: "Fixture")
+                guard case .drive(let preview) = target else {
+                    XCTFail("Expected Drive preview")
+                    break
+                }
+                XCTAssertEqual(preview.url.path, "/file/d/fixture-id/preview")
+            }
+        } catch {
+            await core.close()
+            throw error
+        }
+        await core.close()
+    }
+
+    func testQualityVariantsWithDuplicateOrUnknownSizes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let core = try await CoreClient.open(directory: directory)
+        let hd = CGSize(width: 1280, height: 720)
+        let full = CGSize(width: 1920, height: 1080)
+        let options = await PlaybackQuality.choices(for: [
+            (hd, 1500000), (full, 3000000), (hd, 2000000), (CGSize(width: -1, height: 300), 10),
+            (CGSize(width: CGFloat.infinity, height: 10), 1)
+        ], core: core)
+        XCTAssertEqual(options.map(\.label), ["Аўтаматычна", "Да 1080p", "Да 720p"])
+        let single = await PlaybackQuality.choices(for: [(hd, 1), (hd, 2)], core: core)
+        XCTAssertTrue(single.isEmpty)
+        let invalid = await PlaybackQuality.choices(for: [(hd, 1), (.zero, .greatestFiniteMagnitude),
+                                                         (.zero, 0.01), (.zero, .infinity), (.zero, .nan)], core: core)
+        XCTAssertTrue(invalid.isEmpty)
+        let rates = await PlaybackQuality.choices(for: [(.zero, 1000000), (.zero, 2000000)], core: core)
+        XCTAssertEqual(rates.last, .maximum("1.0 Mbit/s", resolution: .zero, bitRate: 1000000))
+        await core.close()
+    }
+
     func testCommandsMatchSharedContract() throws {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../crates/anibel-core/tests/fixtures/commands.json").standardizedFileURL
@@ -82,6 +187,49 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         } catch { await core.close(); throw error }
     }
 
+    @MainActor func testCatalogKeepsGenreAndReloadsTheSelectedType() async throws {
+        guard ProcessInfo.processInfo.environment["ANIBEL_FIXTURE_SERVER"] == "1" else { throw XCTSkip("Start the local fixture server") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let core = try await CoreClient.open(directory: directory, baseURL: "http://127.0.0.1:8774/graphql")
+        let model = AppModel()
+        model.startup = .ready(core)
+        let browser = BrowseModel(mode: .genre("drama"))
+        browser.filters[.year] = ["2025"]
+        await browser.load(model)
+        guard case .ready(let empty) = browser.state, empty.docs.isEmpty else {
+            await core.close()
+            return XCTFail("The year filter should exclude the fixture titles")
+        }
+        browser.kind = .manga
+        XCTAssertEqual(browser.filters, [.genre: ["drama"]])
+        await browser.load(model)
+        guard case .ready(let page) = browser.state, let card = page.docs.first else {
+            await core.close()
+            return XCTFail("Missing filtered titles")
+        }
+        XCTAssertEqual(card.mediaType, "manga")
+        let detail = DetailModel(card: card, model: model)
+        await detail.load()
+        XCTAssertTrue(detail.marks.contains(.read))
+        await detail.open()
+        XCTAssertEqual(detail.reader?.number, 1)
+        XCTAssertEqual(detail.reader?.chapters, [1, 2])
+        XCTAssertNil(detail.failure)
+        await core.close()
+    }
+
+    @MainActor func testSignInRequiresAUsernameAndPassword() {
+        let form = SettingsModel()
+        form.username = "  "
+        form.password = "fixture"
+        XCTAssertFalse(form.canSignIn)
+        form.username = "viewer"
+        XCTAssertTrue(form.canSignIn)
+        form.password = ""
+        XCTAssertFalse(form.canSignIn)
+    }
+
     func testImageCacheAvoidsASecondDownload() async throws {
         guard ProcessInfo.processInfo.environment["ANIBEL_FIXTURE_SERVER"] == "1" else { throw XCTSkip("Start the local fixture server") }
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8774/poster.png?cache-check=" + UUID().uuidString))
@@ -106,6 +254,13 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         model.startup = .ready(core)
         do {
             let title: MediaDetail = try await core.call(.media, ["slug": .string("fixture-0"), "mediaType": .string("anime")])
+            // A new Top Shelf link arrives while the first request is suspended.
+            let changeTitle = Task { @MainActor in model.stopPlaybackForNavigation() }
+            try await model.openPlayer(for: title, episode: nil)
+            await changeTitle.value
+            XCTAssertNil(model.destination, "The earlier title must not present its player after navigation")
+            if let target = model.destination { await model.dismissPlayer(target) }
+
             async let first: Void = model.openPlayer(for: title, episode: nil)
             async let duplicate: Void = model.openPlayer(for: title, episode: nil)
             _ = try await (first, duplicate)
@@ -141,7 +296,8 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(preview.durationLabel,"10 с")
             let value: ContinueEpisode = try await core.call(.continueEpisode,["mediaId":.string("media-0")])
             let episode = try XCTUnwrap(value.episode)
-            let session = try await PlayerSession.open(core:core,episode:episode,mediaId:"media-0",title:"Fixture")
+            let destination = try await PlayerSession.open(core: core, episode: episode, mediaId: "media-0", title: "Fixture")
+            guard case .video(let session) = destination else { return XCTFail("Expected native video") }
             let output = AVPlayerItemVideoOutput(pixelBufferAttributes:nil)
             session.player.currentItem?.add(output)
             let deadline = Date().addingTimeInterval(15)
@@ -152,9 +308,29 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
                 try await Task.sleep(for:.milliseconds(30))
             }
             XCTAssertTrue(decoded,"AVPlayer did not produce a decoded frame")
-            let track = try XCTUnwrap(session.subtitleIndex)
+            let track = session.subtitle
+            XCTAssertEqual(track, .external(0))
+            XCTAssertEqual(session.subtitleLabel(track), "Anibel.Net")
             session.player.pause()
-            session.selectSubtitle(nil)
+            let item = try XCTUnwrap(session.player.currentItem)
+            let position = session.player.currentTime().seconds
+            XCTAssertEqual(session.qualities.map(\.label), ["Аўтаматычна", "Да 360p", "Да 180p"])
+            let lower = try XCTUnwrap(session.qualities.last)
+            session.selectQuality(lower)
+            XCTAssertEqual(item.preferredMaximumResolution, CGSize(width: 320, height: 180))
+            XCTAssertEqual(session.quality, lower)
+            session.selectQuality(.automatic)
+            XCTAssertEqual(item.preferredMaximumResolution, .zero)
+            XCTAssertTrue(item === session.player.currentItem)
+            XCTAssertEqual(session.player.currentTime().seconds, position, accuracy: 0.1)
+            let legible = try await item.asset.loadMediaSelectionGroup(for: .legible)
+            let group = try XCTUnwrap(legible)
+            XCTAssertTrue(session.subtitleOptions.contains(.embedded(0)))
+            session.selectSubtitle(.embedded(0))
+            XCTAssertNil(session.subtitleImage)
+            XCTAssertEqual(item.currentMediaSelection.selectedMediaOption(in: group), group.options.first)
+            session.selectSubtitle(.off)
+            XCTAssertNil(item.currentMediaSelection.selectedMediaOption(in: group))
             XCTAssertNil(session.subtitleImage)
             session.selectSubtitle(track)
             let subtitleDeadline = Date().addingTimeInterval(2)

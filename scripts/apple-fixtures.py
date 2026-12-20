@@ -4,7 +4,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
 import mimetypes
+import re
 import threading
+import time
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,7 +20,7 @@ IMAGE_LOCK = threading.Lock()
 
 
 def cards(kind="anime"):
-    return [{"mediaId":f"media-{i}","mediaType":kind,"slug":f"fixture-{i}","title":{"be":title,"ru":title,"en":title,"alt":[]},"poster":f"{HOST}/" + ("poster.png" if i % 2 == 0 else "episode-preview.png"),"year":2026,"status":"finished","rating":8.5,"genres":["drama"],"language":["sub"],"studio":"Fixture Studio","country":"china","updateType":"SUB","num":1,"hidden":False} for i,title in enumerate(TITLES)]
+    return [{"mediaId":f"media-{i}","mediaType":kind,"slug":f"fixture-{i}","title":{"be":title,"ru":title,"en":title,"alt":[]},"poster":f"{HOST}/" + ("poster.png" if i % 2 == 0 else "episode-preview.png"),"year":2026,"status":"finished","rating":8.5,"genres":["drama"],"language":["sub","dub"] if i == 1 else ["sub"],"studio":"Fixture Studio","country":"china","updateType":"SUB","num":1,"hidden":False} for i,title in enumerate(TITLES)]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -40,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = self.rfile.read(length)
         if self.path == "/video":
-            self.send_json({"videoId":VIDEO_ID,"title":"Fixture","hls":"/video.mp4","host":HOST,"screenshots":["/episode-preview.png"],"subtitles":[{"path":f"{HOST}/subtitle.ass","fonts":[]}],"meta":{"width":640,"height":360,"duraction":10}})
+            self.send_json({"videoId":VIDEO_ID,"title":"Fixture","hls":"/stream.m3u8","host":HOST,"screenshots":["/episode-preview.png"],"subtitles":[{"path":f"{HOST}/subtitle.ass","fonts":[]}],"meta":{"width":640,"height":360,"duraction":10}})
             return
         if self.path == "/fonts-by-names":
             self.send_json([])
@@ -52,11 +54,25 @@ class Handler(BaseHTTPRequestHandler):
         if operation == "SliderQuery":
             data = {"getSlider":[{"id":f"slide-{i}","title":c["title"],"content":{"be":"Новыя гісторыі па-беларуску"},"img":f"{HOST}/poster.png","link":f"https://anibel.net/anime/{c['slug']}"} for i,c in enumerate(values[:2])]}
         elif operation == "FiltersQuery":
-            data = {"getFilters":{"years":[2025,2026],"types":["tv","movie"],"studies":["Fixture Studio"],"genres":["action","adventure","drama","comedy","fantasy","romance","thriller","horror","martial-arts"],"translators":["Перакладчык"],"editors":["Рэдактар"]}}
+            data = {"getFilters":{"years":[2025,2026],"types":["tv","movie"],"studies":["Fixture Studio"],"genres":["action","adventure","drama","comedy","fantasy","romance","thriller","horror","martial-arts","school","music","sports","magic","psychological"],"translators":["Перакладчык"],"editors":["Рэдактар"]}}
         elif operation == "TrendsQuery":
             data = {"getTrends":values}
         elif operation == "UpdatesQuery":
-            data = {"getUpdatesList":{"docs":values if variables.get("offset",0)==0 else [],"totalDocs":len(values)}}
+            kind = variables.get("type", "ALL")
+            offset, limit = variables["offset"], variables["limit"]
+            updates = []
+            now = time.time_ns() // 1_000_000
+            for i in range(16):
+                version = ["SUB", "DUB", "MANGA", "CINEMA", "GAMES"][i % 5] if kind == "ALL" else kind
+                category = "anime" if version in ("SUB", "DUB") else version.lower()
+                update = dict(values[i % len(values)], mediaType=category, updateType=version)
+                timestamp = now - (5 * 60_000 if i == 0 else i * 86_400_000)
+                if version in ("GAMES", "CINEMA"):
+                    update.update(date={"created": timestamp}, num=None)
+                else:
+                    update.update(released=str(timestamp), num=i + 1)
+                updates.append(update)
+            data = {"getUpdatesList": {"docs": updates[offset:offset+limit], "totalDocs": len(updates)}}
         elif operation in ("MediaListQuery", "MediaListSafeQuery"):
             filters = variables.get("filters") or {}
             selected = [c for c in values if
@@ -72,6 +88,8 @@ class Handler(BaseHTTPRequestHandler):
         elif operation in ("MediaQuery", "MediaSafeQuery"):
             detail = next((c.copy() for c in values if c["slug"]==variables.get("slug")), values[0].copy())
             detail.update({"description":{"be":"Лакальны прыклад для праверкі інтэрфейсу і відэа. Гісторыя горада, які змяняецца пасля дажджу. Героі шукаюць свой шлях, знаходзяць сяброў і вучацца давяраць адно аднаму."},"wallpaper":f"{HOST}/poster.png","favorite":False,"studio":"Fixture Studio","country":"JP","translators":["Перакладчык"],"editors":["Рэдактар"],"episodes":[EPISODE],"chapters":CHAPTERS if detail["mediaType"] == "manga" else [],"recommendations":values[2:],"relations":values[1:2]})
+            if detail["mediaId"] == "media-3":
+                detail["wallpaper"] = f"{HOST}/missing.png"
             data = {"media":detail}
         elif operation == "ChaptersQuery":
             data = {"chapters":{"docs":CHAPTERS,"totalDocs":len(CHAPTERS),"offset":0,"limit":1000}}
@@ -86,7 +104,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"errors":[{"message":"Fixture media ID is invalid"}]},400)
                 return
             episodes = [dict(EPISODE, id=f"episode-{i}", episode=i, title=["Пачатак","Новая сустрэча","Далёкі шлях"][i-1]) for i in range(1,4)]
-            data = {"episodes":{"docs":episodes if variables.get("type")=="sub" and variables.get("resource")==2 else [],"totalDocs":len(episodes),"limit":100,"offset":0}}
+            if variables["mediaId"] == "media-1":
+                episodes.append(dict(EPISODE, id="dub-1", type="dub", title="Агучаная версія"))
+            if variables["mediaId"] == "media-3":
+                episodes = [dict(EPISODE, id="drive", resource=1, url="https://drive.google.com/file/d/fixture-id/preview")]
+            docs = [e for e in episodes if e["type"] == variables["type"] and e["resource"] == variables["resource"]]
+            data = {"episodes": {"docs": docs, "totalDocs": len(docs), "limit": 100, "offset": 0}}
         else:
             self.send_json({"errors":[{"message":"Fixture operation is not supported"}]},400)
             return
@@ -96,15 +119,38 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         image_request = None
         if path == "/subtitle.ass":
-            body = b"[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,38,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,10,10,20,1\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:09.00,Default,,0,0,0,,Anibel subtitle fixture\n"
+            body = b"[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,38,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,10,10,20,1\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:09.00,Default,,0,0,0,,Anibel.Net subtitle fixture\n"
             content_type = "text/plain"
-        elif path in ("/video.mp4", "/poster.png", "/episode-preview.png"):
+        elif path == "/stream.m3u8":
+            body = b"""#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,URI="en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=950000,RESOLUTION=640x360,SUBTITLES="sub"
+360.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=280000,RESOLUTION=320x180,SUBTITLES="sub"
+180.m3u8
+"""
+            content_type = "application/vnd.apple.mpegurl"
+        elif path in ("/360.m3u8", "/180.m3u8", "/en.m3u8"):
+            playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:10\n"
+            if path == "/en.m3u8":
+                playlist += "#EXTINF:10.0,\nen.vtt\n"
+            else:
+                height = path[1:4]
+                playlist += f'#EXT-X-MAP:URI="{height}-init.mp4"\n'
+                playlist += "".join(f"#EXTINF:2.0,\n{height}-{i}.m4s\n" for i in range(5))
+            body = (playlist + "#EXT-X-ENDLIST\n").encode()
+            content_type = "application/vnd.apple.mpegurl"
+        elif path == "/en.vtt":
+            body = b"WEBVTT\n\n00:00:00.000 --> 00:00:09.000\nEnglish fixture\n"
+            content_type = "text/vtt"
+        elif path in ("/poster.png", "/episode-preview.png") or re.fullmatch(r"/(180|360)-(init\.mp4|[0-4]\.m4s)", path):
             file = ROOT / ("apps/android/app/src/main/res/drawable-nodpi/anibel_logo.png" if path=="/poster.png" else "artifacts/apple/fixtures/" + path[1:])
             if not file.is_file():
                 self.send_error(404)
                 return
             body = file.read_bytes()
-            content_type = mimetypes.guess_type(file.name)[0]
+            content_type = "video/mp4" if path.endswith(".m4s") else mimetypes.guess_type(file.name)[0]
             if path.endswith(".png"):
                 with IMAGE_LOCK:
                     image_request = IMAGE_REQUESTS[self.path] = IMAGE_REQUESTS.get(self.path, 0) + 1

@@ -7,6 +7,11 @@ import org.junit.Test
 import java.io.File
 
 class LocalCoreLifecycleTest {
+    @Test fun updateTimeIsOptionalAndPreservesMilliseconds() {
+        assertEquals(1_700_000_000_000L, CatalogTitle(json("released" to 1_700_000_000_000L)).released)
+        assertNull(CatalogTitle(json()).released)
+    }
+
     @Test fun androidQueueStartsSuspendedAndClosedCoreRejectsCalls() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<AnibelApplication>()
         val folder = File(app.cacheDir, "core-lifecycle-${java.util.UUID.randomUUID()}")

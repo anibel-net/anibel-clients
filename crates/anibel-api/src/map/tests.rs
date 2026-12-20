@@ -102,6 +102,8 @@ fn media_card_maps_status_language_and_update() {
         "status": "ongoing",
         "language": ["sub", "dub"],
         "updateType": "DUB",
+        "released": "1700000000000",
+        "date": {"created": 1500000000000_i64},
         "num": 12,
         "year": 2024
     }));
@@ -111,8 +113,43 @@ fn media_card_maps_status_language_and_update() {
         &vec!["sub".to_string(), "dub".to_string()]
     );
     assert_eq!(card.update_type.as_deref(), Some("DUB"));
+    assert_eq!(card.released, Some(1_700_000_000_000));
     assert_eq!(card.num, Some(12));
     assert_eq!(card.year, Some(2024));
+}
+
+#[test]
+fn update_time_tracks_the_event_instead_of_the_original_title() {
+    for kind in ["CINEMA", "GAMES", "SUB", "DUB", "MANGA"] {
+        let mut row = json!({
+            "updateType":kind,
+            "mediaType": "cinema",
+            "date":{"created": 1500000000000_i64},
+            "released": 1700000000000_i64
+        });
+        let title_added = matches!(kind, "CINEMA" | "GAMES");
+        let expected = if title_added {
+            1_500_000_000_000
+        } else {
+            1_700_000_000_000
+        };
+        assert_eq!(media_card_from(&row).released, Some(expected));
+        for invalid in [
+            json!(0),
+            json!(null),
+            json!(-1),
+            json!(1.5),
+            json!("NaN"),
+            json!(i64::MAX),
+        ] {
+            if title_added {
+                row["date"]["created"] = invalid;
+            } else {
+                row["released"] = invalid;
+            }
+            assert_eq!(media_card_from(&row).released, None);
+        }
+    }
 }
 
 #[test]

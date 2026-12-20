@@ -1,6 +1,18 @@
 import SwiftUI
 import AVKit
 
+enum PlayerDestination: Identifiable {
+    case video(PlayerSession)
+    case drive(DrivePreview)
+
+    var id: UInt64 {
+        switch self {
+        case .video(let session): session.id
+        case .drive(let preview): preview.id
+        }
+    }
+}
+
 @MainActor @Observable
 final class PlayerSession: Identifiable {
     enum Phase { case opening, playing, ended, closed }
@@ -13,7 +25,15 @@ final class PlayerSession: Identifiable {
     private(set) var phase = Phase.opening
     private(set) var failure: String?
     private(set) var subtitleImage: CGImage?
-    private(set) var subtitleIndex: Int?
+    enum Subtitle: Hashable { case off, external(Int), embedded(Int) }
+    private(set) var subtitle = Subtitle.off
+    private var embeddedGroup: AVMediaSelectionGroup?
+    private(set) var qualities: [PlaybackQuality] = []
+    private(set) var quality = PlaybackQuality.automatic
+    var subtitleOptions: [Subtitle] {
+        [.off] + opened.subtitlePaths.indices.map(Subtitle.external)
+            + (embeddedGroup?.options.indices.map(Subtitle.embedded) ?? [])
+    }
     private(set) var audioGroup: AVMediaSelectionGroup?
     var outputSize = CGSize(width: 1280, height: 720)
     private(set) var presentationSize = CGSize(width: 16, height: 9)
@@ -38,11 +58,17 @@ final class PlayerSession: Identifiable {
         #endif
     }
 
-    static func open(core: CoreClient, episode: Episode, mediaId: String, title: String) async throws -> PlayerSession {
+    static func open(core: CoreClient, episode: Episode, mediaId: String, title: String) async throws -> PlayerDestination {
         guard let address = episode.url else { throw CoreFailure(code: "not_found", message: "No source") }
         let opened: PlaybackOpen = try await core.call(.playbackOpen, ["url": .string(address), "episodeId": .string(episode.id), "episodeType": .string(episode.type ?? "sub"), "preferDash": .bool(false)])
+        if opened.intent.kind == .embed, let url = DrivePreview.url(for: opened.intent.pageUrl) {
+            await release(opened, core: core)
+            try Task.checkCancellation()
+            return .drive(DrivePreview(id: opened.sessionId, title: title + " · " + episode.name, url: url))
+        }
         var allocated: PlayerSession?
         do {
+            try Task.checkCancellation()
             guard opened.intent.kind == .native, let source = opened.intent.videoSrc,
                   let url = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source),
                   ["https", "http", "file"].contains(url.scheme ?? ""), opened.intent.audioSrc == nil else {
@@ -51,15 +77,26 @@ final class PlayerSession: Identifiable {
             let session = PlayerSession(core: core, opened: opened, title: title, episode: episode, url: url)
             allocated = session
             try await session.prepare()
+            try Task.checkCancellation()
             let _: CoreStatus = try await core.call(.rememberEpisode, ["mediaId": .string(mediaId), "episodeId": .string(episode.id), "episodeType": .string(episode.type ?? "sub")])
-            return session
+            try Task.checkCancellation()
+            session.player.play()
+            return .video(session)
         } catch {
             if let allocated { await allocated.close() }
-            else {
-                let _: PlaybackAction? = try? await core.call(.playbackReport, ["sessionId": .unsigned(opened.sessionId), "sequence": .unsigned(1), "event": .string("close"), "position": .number(0), "duration": .number(0)])
-            }
+            else { await release(opened, core: core) }
             throw error
         }
+    }
+
+    private static func release(_ opened: PlaybackOpen, core: CoreClient) async {
+        // The release must reach the core even when navigation cancelled the opener.
+        await Task {
+            let _: PlaybackAction? = try? await core.call(.playbackReport, [
+                "sessionId": .unsigned(opened.sessionId), "sequence": .unsigned(1), "event": .string("close"),
+                "position": .number(0), "duration": .number(0)
+            ])
+        }.value
     }
 
     private func prepare() async throws {
@@ -67,7 +104,11 @@ final class PlayerSession: Identifiable {
         try await PlaybackAudioSession.activate(true)
         #endif
         guard let item = player.currentItem else { throw CoreFailure(code: "playback", message: "No player item") }
-        let audible = try await item.asset.loadMediaSelectionGroup(for: .audible)
+        let asset = item.asset
+        let audible = try await asset.loadMediaSelectionGroup(for: .audible)
+        embeddedGroup = try? await asset.loadMediaSelectionGroup(for: .legible)
+        qualities = await PlaybackQuality.choices(for: asset, core: core)
+        try Task.checkCancellation()
         audioGroup = audible
         let options = audible?.options ?? []
         let audio = options.enumerated().map { index, option in
@@ -78,8 +119,16 @@ final class PlayerSession: Identifiable {
         }
         let selection: TrackSelection = try await core.call(.selectTracks, ["audio": .array(audio), "subtitles": .array(external), "preferDub": .bool(opened.preferDub)])
         if let id = selection.audio, id > 0, id <= options.count, let audible { item.select(options[id - 1], in: audible) }
+        if let group = embeddedGroup {
+            if !external.isEmpty {
+                item.select(nil, in: group)
+            } else if let current = item.currentMediaSelection.selectedMediaOption(in: group),
+                      let index = group.options.firstIndex(of: current) {
+                subtitle = .embedded(index)
+            }
+        }
         if let id = selection.subtitle, id > 0, id <= opened.subtitlePaths.count {
-            subtitleIndex = id - 1
+            subtitle = .external(id - 1)
             try await subtitles.load(path: opened.subtitlePaths[id - 1], fonts: opened.configDirectory + "/fonts")
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 24, preferredTimescale: 600), queue: .main) { [weak self] _ in
@@ -98,7 +147,6 @@ final class PlayerSession: Identifiable {
                 self.report(.ended)
             }
         }
-        player.play()
     }
 
     private func tick() {
@@ -115,33 +163,54 @@ final class PlayerSession: Identifiable {
         guard phase == .playing else { return }
         let seconds = player.currentTime().seconds
         guard seconds.isFinite, seconds >= 0 else { return }
-        guard subtitleIndex != nil, renderTask == nil, subtitleTask == nil else { return }
+        guard case .external = subtitle, renderTask == nil, subtitleTask == nil else { return }
         let size = outputSize
         renderTask = Task { [weak self] in
             guard let self else { return }
-            let index = self.subtitleIndex
+            let current = self.subtitle
             let frame = await subtitles.frame(time: seconds, size: size)
-            if phase != .closed, subtitleTask == nil, subtitleIndex == index, case .updated(let image) = frame { subtitleImage = image }
+            if phase != .closed, subtitleTask == nil, subtitle == current, case .updated(let image) = frame { subtitleImage = image }
             renderTask = nil
         }
     }
 
-    func selectSubtitle(_ index: Int?) {
-        guard phase != .closed, subtitleIndex != index else { return }
-        if let index, !opened.subtitlePaths.indices.contains(index) { return }
+    func selectQuality(_ option: PlaybackQuality) {
+        guard phase != .closed, let item = player.currentItem, qualities.contains(option) else { return }
+        option.apply(to: item)
+        quality = option
+    }
+
+    func selectSubtitle(_ option: Subtitle) {
+        guard phase != .closed, subtitle != option else { return }
+        let path: String?
+        let embedded: AVMediaSelectionOption?
+        switch option {
+        case .off:
+            path = nil
+            embedded = nil
+        case .external(let index):
+            guard opened.subtitlePaths.indices.contains(index) else { return }
+            path = opened.subtitlePaths[index]
+            embedded = nil
+        case .embedded(let index):
+            guard let embeddedGroup, embeddedGroup.options.indices.contains(index) else { return }
+            path = nil
+            embedded = embeddedGroup.options[index]
+        }
+        if let embeddedGroup { player.currentItem?.select(embedded, in: embeddedGroup) }
         let previous = subtitleTask
         previous?.cancel()
-        subtitleIndex = index
+        subtitle = option
         subtitleImage = nil
         subtitleTask = Task {
             await previous?.value
             await renderTask?.value
             guard !Task.isCancelled else { return }
             do {
-                try await subtitles.load(path: index.map { opened.subtitlePaths[$0] }, fonts: opened.configDirectory + "/fonts")
+                try await subtitles.load(path: path, fonts: opened.configDirectory + "/fonts")
             } catch {
                 guard !Task.isCancelled else { return }
-                subtitleIndex = nil
+                subtitle = .off
                 failure = "Не ўдалося адкрыць субцітры."
             }
             guard !Task.isCancelled else { return }
@@ -171,9 +240,20 @@ final class PlayerSession: Identifiable {
         } else { player.pause() }
     }
 
-    func subtitleLabel(_ index: Int) -> String {
-        if opened.intent.subtitles.indices.contains(index), let label = opened.intent.subtitles[index].label, !label.isEmpty { return label }
-        return "Субцітры \(index + 1)"
+    func subtitleLabel(_ option: Subtitle) -> String {
+        switch option {
+        case .off: return "Без субцітраў"
+        case .external(let index):
+            if opened.intent.subtitles.indices.contains(index), let label = opened.intent.subtitles[index].label,
+               !label.isEmpty, !["sub", "subs", "subtitle", "subtitles"].contains(label.lowercased()),
+               UUID(uuidString: label) == nil { return label }
+            let name = AnibelApp.displayName
+            guard opened.subtitlePaths.count > 1, opened.subtitlePaths.indices.contains(index) else { return name }
+            return "\(name) \(index + 1)"
+        case .embedded(let index):
+            guard let embeddedGroup, embeddedGroup.options.indices.contains(index) else { return "Субцітры" }
+            return embeddedGroup.options[index].displayName
+        }
     }
 
     private func report(_ event: Report) {
@@ -228,17 +308,7 @@ struct PlayerScreen: View {
                 Spacer()
                 Text(session.title).font(.headline).lineLimit(1)
                 Spacer()
-                Menu {
-                    Button("Без субцітраў") { session.selectSubtitle(nil) }
-                    ForEach(session.opened.subtitlePaths.indices, id: \.self) { index in
-                        Button {
-                            session.selectSubtitle(index)
-                        } label: {
-                            Text(session.subtitleLabel(index))
-                            if session.subtitleIndex == index { Image(systemName: "checkmark") }
-                        }
-                    }
-                } label: { Label("Субцітры", systemImage: "captions.bubble") }
+                PlaybackMenus(session: session)
             }.padding()
             video
         }
@@ -329,7 +399,8 @@ private struct NativePlayer: UIViewControllerRepresentable {
         #if os(iOS)
         controller.showsPlaybackControls = false
         #elseif os(tvOS)
-        controller.transportBarCustomMenuItems = subtitleMenu
+        if !session.opened.subtitlePaths.isEmpty { controller.allowedSubtitleOptionLanguages = [] }
+        controller.transportBarCustomMenuItems = session.transportMenus
         controller.player?.currentItem?.externalMetadata = [
             metadata(.commonIdentifierTitle, session.title),
             metadata(.iTunesMetadataTrackSubTitle, session.episodeTitle)
@@ -357,18 +428,6 @@ private struct NativePlayer: UIViewControllerRepresentable {
         return item
     }
 
-    private var subtitleMenu: [UIMenuElement] {
-        guard !session.opened.subtitlePaths.isEmpty else { return [] }
-        func action(_ index: Int?) -> UIAction {
-            let label = index.map(session.subtitleLabel) ?? "Без субцітраў"
-            return UIAction(title: label, state: session.subtitleIndex == index ? .on : .off) { [weak session] _ in
-                session?.selectSubtitle(index)
-            }
-        }
-        let choices = [action(nil)] + session.opened.subtitlePaths.indices.map { action($0) }
-        return [UIMenu(title: "Субцітры", image: UIImage(systemName: "captions.bubble"),
-                       options: .singleSelection, children: choices)]
-    }
     #endif
 }
 #endif

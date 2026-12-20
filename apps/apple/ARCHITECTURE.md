@@ -91,11 +91,13 @@ apps/apple/
   Sources/
     App/                    app startup and platform navigation
     Core/                   typed Swift binding and request lifetime
-    Features/               catalog, search, details, account, player, reader
+    Features/               shared feature models and screen entry points
+    tvOS/                   TV layouts, remote focus, sign-in and navigation
     Platform/               credentials and system adapters
     UI/                     shared controls and Belarusian strings
     Notices/                bundled dependency licenses
-    Assets.xcassets/        app icon
+    Assets.xcassets/        app icons and static Apple TV Top Shelf artwork
+  TopShelf/                 tvOS public title provider and extension plist
   Tests/                    binding and feature tests
   UITests/                  platform navigation and playback checks
   ARCHITECTURE.md
@@ -119,41 +121,73 @@ Keep signing settings specific to the destination. Local device builds use the
 user's team. Mac release builds use ad hoc signing without a team. CI device
 builds disable signing. Do not disable signing for the whole app target.
 
-Do not add widgets, a TV Top Shelf extension, App Groups, CloudKit or push
-notifications for the first version. They are not required for the requested app.
+Only tvOS embeds the [Top Shelf provider](https://developer.apple.com/documentation/tvservices/tvtopshelfcontentprovider).
+The app and extension depend on the same Rust build target. Each links the
+static library and uses the Swift command binding. The extension uses a separate
+cache and a guest session. It cannot read the viewer's credentials or history.
+It takes up to 12 distinct titles with HTTPS posters from 24 public updates.
+When no cards are available, it returns no content and the static art remains
+available. tvOS controls when to request new content.
+
+Each poster opens `anibel-net://title/<type>/<slug>`. Both targets validate
+the route with `TVTitleLink`. The main app uses its own session to open the
+title. A new link replaces the previous detail stack. Back returns to the app.
 
 ## Native screen structure
 
-Android's `HomeScreen`, `SectionedUpdates`, `TitleCards` and `DetailAbout` are the
-reference for content and navigation. The Apple TV app images supplied by the
-user guide artwork, spacing and horizontal browsing. Use native Apple tabs,
-sidebars, scroll behavior, buttons and focus.
+The Rust core owns application rules. `HomeFeed`, `BrowseModel`, `DetailModel`
+and `SettingsModel` own the shared Swift requests and screen state. Each
+screen keeps its navigation and focus state on the platform that uses it.
+iPhone uses tabs and Mac uses a split view. The TV layouts live in
+`Sources/tvOS`. They use the same core client and player session.
+
+On tvOS 18 and later, SwiftUI's
+[`sidebarAdaptable`](https://developer.apple.com/documentation/swiftui/tabviewstyle/sidebaradaptable)
+style provides the sidebar and Back behavior. tvOS 17 uses native tabs.
+Home follows the [Apple TV browsing pattern](https://support.apple.com/guide/tv/find-things-to-watch-atvb7d7bec9f/27/tvos/27).
+The remote moves across featured titles, then down to each row. All six
+possible feature links participate in focus navigation. The larger poster
+and episode lists create cells as they come into view.
 
 - Home uses the real `slider` feed, with paging dots and internal title links.
   Wide artwork fills the feature area, with a fade behind the title and action.
-- Five horizontal update rows use the same SUB, DUB, CINEMA, MANGA and GAMES feeds
-  as Android. They show six cards each. A section heading opens the full paged
-  grid. This bounds Home requests; Android's continuous row paging is not copied.
-- Cards share one view across rows and grids. They keep poster shape, version
-  badges, title, metadata and episode/chapter information. Images are constrained
+- Home starts with six cards per SUB, DUB, CINEMA, MANGA and GAMES row. On TV,
+  the headings are text. Focus near the end of a row requests the next page
+  through `updatesPage`. An additional row combines all updates. On iPhone and
+  Mac, a heading opens the full paged grid.
+- A row with a single category shows the update time on the poster. One clock
+  per visible row updates the labels each minute. The site and app use Minsk
+  dates. Missing times leave the artwork clear. Mixed rows and catalog cards
+  show sub/dub availability or media type. Episode and chapter numbers appear
+  below the title. Images are constrained
   to their allocated bounds so source image dimensions cannot change poster size.
   Metadata labels include the Android Belarusian names and aliases.
 - Details use large artwork, a main content action, horizontal episode cards,
-  related rows, translation credits and an information sheet. The fetched title
+  related rows, translation credits and title information. The fetched title
   owns its media ID; a feature link needs only type and slug. Visible episode
   cards read the video record UUID from the episode URL, then use the existing
   `videoInfo` command for screenshots and duration. Image paths resolve against
   the returned host. Only preview fields are kept in the native view state.
+  On TV a segmented picker shows all available versions together. The picker
+  stays focused during a switch. The core supplies the valid choices for each
+  title. A single version needs only a text label.
 - Search uses real genre filters and artwork from the trending feed. A tile
   opens the shared filtered catalog. Missing artwork uses a native placeholder.
-- Catalog types use segmented tabs. A native filter sheet exposes format, year,
-  genre, studio, language, status, country and translation staff. Choices use the
+- On iPhone and Mac, catalog types use a segmented control. A filter sheet exposes format, year,
+  genre, studio, sub/dub, status, country and translation staff. Choices use the
   existing `filters` response, with the same type-specific controls as Android.
   `mediaList` receives the selected values; years stay integers, status is a
   string, and country is a single-item array as required by the Rust mapper.
-  Changing type keeps genres and clears other selections. The account avatar opens a native menu;
-  account settings use rounded groups. Unsupported Apple services from the
-  reference images are not added as inactive controls.
+  Changing type keeps genres and clears other selections.
+- Apple TV uses a category menu and a filter button above a five-column grid.
+  Focus moves to the first poster when a new result set arrives. Returning
+  from a title preserves the grid and selected poster. Search uses the TV
+  keyboard on selection and four landscape genre tiles per row. Common filter
+  choices come first, followed by additional credits and production filters.
+- TV Settings and filters put the focused item's description on the left
+  and grouped rows on the right. Sign-in opens a separate page with native
+  username and password fields. The TV app uses the same Anibel.Net session
+  and Keychain storage as the other Apple clients.
 - All iPhone page titles use the inline style. Sheet content uses the native
   [soft scroll edge effect](https://developer.apple.com/documentation/swiftui/scrolledgeeffectstyle)
   on OS 26 and later; older supported systems keep their default effect.
@@ -163,13 +197,15 @@ sidebars, scroll behavior, buttons and focus.
   reading/read and playing/played. `setMark` owns status changes. Guests open
   account settings to sign in. Progress indicators occupy the active control's
   existing bounds or an overlay; they do not add rows during an action.
-- Manga opens in the navigation stack with a Back button and chapter navigation.
-  The iPhone reader hides the tab bar. Information and account controls remain sheets.
+- Manga opens in the navigation stack with chapter navigation. On TV, each
+  page fits the screen and accepts remote focus. On iPhone, the reader hides
+  the tab bar and information and account controls open in sheets.
 - The iPhone video, background and tap target fill the screen. SwiftUI keeps
   interactive controls inside the safe area. In landscape, the title moves to
   the top row and the information button uses an icon to leave space for seeking.
-- Apple TV uses the full screen AVKit player. The remote controls playback and
-  opens a single-selection ASS subtitle menu in the transport bar.
+- Apple TV uses the full screen AVKit player. If the episode has external
+  subtitles, one menu contains Off, the ASS tracks and embedded subtitles.
+  Otherwise AVKit supplies its standard subtitle menu.
 
 ### Native image cache
 
@@ -288,6 +324,12 @@ player during view updates and seeks. It closes the old session before another
 can start. libass draws subtitles in the video area beneath the controls.
 Changing tracks also refreshes the current frame while paused.
 
+AVFoundation reports the HLS variants. The `videoQualities` command provides
+the order and labels. The app offers distinct limits when two or more choices
+exist. A resolution limit still permits bitrate adaptation. Streams that expose
+only bitrates use a peak bitrate limit. Automatic clears both limits on the
+current player item. This preserves playback position and track selections.
+
 On iOS, [AVRoutePickerView](https://developer.apple.com/documentation/avkit/avroutepickerview)
 prioritizes video devices. The app keeps the controls visible while the picker
 is open. The audio session and Info.plist use the
@@ -296,11 +338,13 @@ The iOS target enables [background media playback](https://developer.apple.com/d
 The ASS overlay stays local during AirPlay. The iPhone subtitle menu explains
 this limit when external playback is active. Picture in Picture is disabled.
 
-Report unsupported codecs or sources clearly. A Windows software decode path
-does not prove Apple support. TV also cannot reuse a web player: web views are
-not supported on tvOS. External embed sources need an unavailable-source state
-there. Mac and iPhone may use WebKit later, after a separate playback test.
-[Apple: web views](https://developer.apple.com/design/human-interface-guidelines/web-views)
+The core identifies Google Drive embeds. The app closes that core player
+session and validates the file ID and optional resource key. iPhone and Mac
+open the preview in a nonpersistent WKWebView and provide a browser link.
+[tvOS lacks web views](https://developer.apple.com/design/human-interface-guidelines/web-views),
+so it shows a locally rendered QR code with the same preview link. A preview
+does not send playback progress or watched events. Other unsupported sources
+show an error.
 
 TV navigation needs focus, remote Back, Play/Pause and text-entry checks.
 iPhone needs touch, rotation and audio interruption checks. Mac needs keyboard
@@ -398,16 +442,16 @@ Add one `scripts/apple.sh` entry point for build, install and package operations
 It must check tools and targets before work. It must not collect Apple passwords
 or install new SDKs as a hidden build step. Use the account already set up in Xcode.
 
-Planned device build commands, after the project exists:
+The device command uses the same base ID for the app and its TV extension.
 
 ```sh
 xcodebuild -project apps/apple/Anibel.xcodeproj -scheme Anibel \
   -configuration Debug -destination 'id=DEVICE_ID' \
   DEVELOPMENT_TEAM=PERSONAL_TEAM_ID \
-  PRODUCT_BUNDLE_IDENTIFIER=net.anibel.local.USERNAME \
+  ANIBEL_BUNDLE_ID=net.anibel.local.USERNAME \
   -allowProvisioningUpdates build
 
-xcrun devicectl device install app --device DEVICE_ID '/path/to/Anibel.app'
+xcrun devicectl device install app --device DEVICE_ID '/path/to/Anibel.Net.app'
 ```
 
 Read the product path from Xcode build settings. Use default Derived Data;
@@ -421,8 +465,10 @@ An expired app cannot run its own update screen.
 
 ### Optional IPA path
 
-CI can build an unsigned device app and package it as `Payload/Anibel.app` in an
+CI can build an unsigned device app and package it as `Payload/Anibel.Net.app` in an
 IPA. Make separate iOS and tvOS files. A simulator app is not a device IPA.
+The tvOS app includes `PlugIns/TopShelf.appex`. Sign this bundle with a matching
+`.TopShelf` profile before signing the parent. Only tvOS needs the second ID.
 Do not rely on Xcode distribution export working with a Personal Team.
 
 Sideloadly advertises free-account signing, Apple TV support and automatic
@@ -479,10 +525,10 @@ increasing build number and never replace a published version's files.
 Proposed assets:
 
 ```text
-Anibel-VERSION-macOS-universal.dmg
-Anibel-VERSION-macOS-universal.zip
-Anibel-VERSION-iOS-unsigned.ipa       optional, after install-tool checks
-Anibel-VERSION-tvOS-unsigned.ipa      optional, after install-tool checks
+Anibel.Net-VERSION-macOS-universal.dmg
+Anibel.Net-VERSION-macOS-universal.zip
+Anibel.Net-VERSION-ios-unsigned.ipa       optional, after install-tool checks
+Anibel.Net-VERSION-tvos-unsigned.ipa      optional, after install-tool checks
 SHA256SUMS
 third-party-notices.txt
 ```
@@ -568,10 +614,14 @@ request and must not change production data.
 ## Playback checks, 2026-12-20
 
 Xcode 27.3 built the universal Mac app and unsigned iOS and tvOS device apps.
-Nine Mac tests passed with local fixtures. The iPhone 13 mini and 15 Pro Max
+Mac tests passed with local fixtures, including two HLS variants, embedded
+and external subtitles, release times and repeated Drive previews.
+The iPhone 13 mini and 15 Pro Max
 simulators passed the player checks in portrait and both landscape directions.
 The Apple TV 4K simulator passed the remote navigation, full screen playback,
-subtitle menu and Back checks. These checks cover the AirPlay button only.
+version switch, subtitle menu, quality menu, paging and Back checks. Public
+Top Shelf cards and title links were also checked in the simulator.
+The AirPlay checks cover the button only.
 Playback on a physical receiver still needs a device test.
 
 ## Earlier checks, 2026-10-18

@@ -26,12 +26,303 @@ import XCTest
     }
 
     #if os(tvOS)
-    func testTVRemotePlayback() {
+    private enum TVPage: Int { case home, catalog, search, library, settings }
+
+    private func openTVPage(_ page: TVPage) -> XCUIApplication {
         let app = launchFixture()
         let remote = XCUIRemote.shared
+        if #available(tvOS 18, *) {
+            if app.buttons["featured-open"].firstMatch.hasFocus {
+                if page == .home { return app }
+                remote.press(.menu)
+            }
+            for _ in 0..<page.rawValue { remote.press(.down) }
+            remote.press(.select)
+        } else {
+            for _ in 0..<page.rawValue { remote.press(.right) }
+            remote.press(.down)
+        }
+        return app
+    }
+
+    private func assertFocused(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 6), file: file, line: line)
+        XCTAssertTrue(element.wait(for: \.hasFocus, toEqual: true, timeout: 4), file: file, line: line)
+    }
+
+    func testTVCatalogAndFilters() {
+        let app = openTVPage(.catalog)
+        let remote = XCUIRemote.shared
+        let first = app.buttons["poster-anime:media-0::0"].firstMatch
+        assertFocused(first)
+        let filters = app.buttons["catalog-filters"]
+        XCTAssertLessThan(first.frame.minY, app.frame.height * 0.25)
+        XCTAssertLessThan(filters.frame.maxY, first.frame.minY)
+        capture("TV Catalog")
+
+        remote.press(.right)
+        let second = app.buttons["poster-anime:media-1::0"].firstMatch
+        assertFocused(second)
+        remote.press(.select)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        remote.press(.menu)
+        assertFocused(second)
+        remote.press(.up)
+        remote.press(.right)
+        assertFocused(filters)
+        remote.press(.select)
+        let elements = app.descendants(matching: .any)
+        XCTAssertTrue(elements["filter-year"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(elements["filter-option-language-sub"].firstMatch.exists)
+        XCTAssertFalse(elements["filter-language"].firstMatch.exists)
+        capture("TV Filters")
+        remote.press(.select)
+        remote.press(.down)
+        remote.press(.down)
+        remote.press(.select)
+        let field = app.textFields["filter-search"].firstMatch
+        assertFocused(field)
+        capture("TV Genre filter")
+        remote.press(.menu)
+        XCTAssertTrue(elements["filter-genres"].firstMatch.waitForExistence(timeout: 5))
+        remote.press(.down)
+        remote.press(.select)
+        XCTAssertTrue(elements["filter-option-year-2025"].firstMatch.waitForExistence(timeout: 5))
+        remote.press(.down)
+        remote.press(.select)
+        remote.press(.menu)
+        XCTAssertTrue(elements["filter-year"].firstMatch.waitForExistence(timeout: 5))
+        remote.press(.menu)
+        XCTAssertTrue(app.staticTexts["Пакуль нічога няма"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(filters.label, "Фільтры (2)")
+    }
+
+    func testTVSettingsAndSignIn() {
+        let app = openTVPage(.settings)
+        let remote = XCUIRemote.shared
+        let elements = app.descendants(matching: .any)
+        let login = elements["settings-login"].firstMatch
+        XCTAssertTrue(login.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(login.frame.minX, app.frame.midX)
+        capture("TV Settings")
+        remote.press(.down)
+        remote.press(.select)
+        XCTAssertTrue(elements["Цёмны"].firstMatch.waitForExistence(timeout: 5))
+        remote.press(.menu)
+        XCTAssertTrue(login.waitForExistence(timeout: 5))
+        remote.press(.up)
+        remote.press(.select)
+        let username = app.textFields["login-username"]
+        let password = app.secureTextFields["login-password"]
+        assertFocused(username)
+        XCTAssertLessThan(username.frame.maxX, app.frame.midX)
+        XCTAssertLessThan(username.frame.maxY, password.frame.minY)
+        capture("TV Sign in")
+        remote.press(.select)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        remote.press(.menu)
+        assertFocused(username)
+        remote.press(.down)
+        assertFocused(password)
+        remote.press(.menu)
+        XCTAssertTrue(login.waitForExistence(timeout: 5))
+    }
+
+    func testTVSearchAndGuestLibrary() {
+        let app = openTVPage(.search)
+        let remote = XCUIRemote.shared
+        let genre = app.buttons["search-genre-drama"].firstMatch
+        XCTAssertTrue(genre.waitForExistence(timeout: 5))
+        let search = app.textFields["title-search"].firstMatch
+        assertFocused(search)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        remote.press(.down)
+        if !genre.hasFocus { remote.press(.left) }
+        assertFocused(genre)
+        XCTAssertGreaterThan(genre.frame.width, genre.frame.height)
+        capture("TV Genres")
+        remote.press(.select)
+        assertFocused(app.buttons["poster-anime:media-0::0"].firstMatch)
+        remote.press(.menu)
+        XCTAssertTrue(genre.waitForExistence(timeout: 5))
+        if genre.hasFocus { remote.press(.up) }
+        assertFocused(search)
+        remote.press(.select)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        remote.press(.select)
+        remote.press(.right)
+        remote.press(.select)
+        for _ in 0..<3 { remote.press(.down) }
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Пакуль нічога няма"].firstMatch.waitForExistence(timeout: 5))
+        if #available(tvOS 18, *) {
+            remote.press(.menu)
+            remote.press(.down)
+            remote.press(.select)
+            assertFocused(app.buttons["Увайсці"].firstMatch)
+            remote.press(.select)
+            assertFocused(app.textFields["login-username"])
+        }
+    }
+
+    func testTVReaderRemote() {
+        let app = openTVPage(.catalog)
+        let remote = XCUIRemote.shared
+        assertFocused(app.buttons["poster-anime:media-0::0"].firstMatch)
+        remote.press(.up)
+        remote.press(.select)
+        XCTAssertTrue(app.descendants(matching: .any)["Манга"].firstMatch.waitForExistence(timeout: 4))
+        remote.press(.down)
+        remote.press(.down)
+        remote.press(.select)
+        assertFocused(app.buttons["poster-manga:media-0::0"].firstMatch)
+        remote.press(.select)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        remote.press(.select)
+        let pages = app.descendants(matching: .any)
+        assertFocused(pages["reader-page-0"].firstMatch)
+        remote.press(.down)
+        assertFocused(pages["reader-page-1"].firstMatch)
+        remote.press(.down)
+        assertFocused(app.buttons["Наступны раздзел"])
+        remote.press(.select)
+        assertFocused(pages["reader-page-0"].firstMatch)
+        XCTAssertTrue(pages["Раздзел 2"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testTVTopShelfSelectsAnotherTitle() throws {
+        let app = launchFixture()
+        app.open(try XCTUnwrap(URL(string: "anibel-net://title/manga/fixture-1")))
+        let manga = app.staticTexts["Далёкі бераг"].firstMatch
+        XCTAssertTrue(manga.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Раздзел 1"].firstMatch.exists)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        capture("TV Top Shelf manga")
+        app.open(try XCTUnwrap(URL(string: "anibel-net://title/cinema/fixture-3")))
+        let movie = app.staticTexts["На краі лесу"].firstMatch
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["episode-drive"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Раздзел 1"].firstMatch.exists)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        capture("TV Top Shelf movie")
+        XCUIRemote.shared.press(.menu)
+        XCTAssertTrue(app.buttons["featured-open"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testTVDrivePreviewAndDismissal() {
+        let app = openTVPage(.catalog)
+        let remote = XCUIRemote.shared
+        assertFocused(app.buttons["poster-anime:media-0::0"].firstMatch)
+        for _ in 0..<3 { remote.press(.right) }
+        remote.press(.select)
+        let play = app.buttons["Працягнуць"].firstMatch
+        assertFocused(play)
+        let episode = app.buttons["episode-drive"].firstMatch
+        XCTAssertTrue(episode.waitForExistence(timeout: 5))
+        XCTAssertTrue((episode.value as? String)?.contains("Google Drive") == true)
+        capture("TV Drive title")
+        remote.press(.select)
+        let back = app.buttons["Назад"].firstMatch
+        assertFocused(back)
+        XCTAssertTrue(app.staticTexts["Google Drive"].exists)
+        XCTAssertFalse(app.otherElements["native-player"].exists)
+        capture("TV Drive preview")
+        remote.press(.menu)
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+        assertFocused(play)
+        remote.press(.down)
+        remote.press(.select)
+        assertFocused(back)
+        remote.press(.select)
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+    }
+
+    func testTVEpisodeSelection() {
+        let app = openTVPage(.catalog)
+        let remote = XCUIRemote.shared
+        assertFocused(app.buttons["poster-anime:media-0::0"].firstMatch)
+        remote.press(.select)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        XCTAssertTrue(app.buttons["episode-episode-1"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.segmentedControls["episode-version"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["all-episodes"].firstMatch.exists)
+        remote.press(.down)
+        assertFocused(app.buttons["episode-episode-1"].firstMatch)
+        remote.press(.right)
+        let second = app.buttons["episode-episode-2"].firstMatch
+        assertFocused(second)
+        capture("TV Episode selection")
+        remote.press(.select)
+        let player = app.otherElements["native-player"]
+        XCTAssertTrue(player.waitForExistence(timeout: 15))
+        remote.press(.menu)
+        XCTAssertTrue(player.waitForNonExistence(timeout: 5))
+        // After AVKit closes, the accessibility focus flag can lag behind the remote.
+        // Moving one place from episode 2 must reach episode 3.
+        remote.press(.right)
+        assertFocused(app.buttons["episode-episode-3"].firstMatch)
+        remote.press(.left)
+        remote.press(.left)
+        assertFocused(app.buttons["episode-episode-1"].firstMatch)
+    }
+
+    func testTVEpisodeVersionSwitch() {
+        let app = openTVPage(.home)
+        let remote = XCUIRemote.shared
+        assertFocused(app.buttons["featured-open"].firstMatch)
+        remote.press(.down)
+        remote.press(.right)
+        assertFocused(app.buttons["poster-anime:media-1:SUB:2"].firstMatch)
+        remote.press(.select)
+        assertFocused(app.buttons["Працягнуць"].firstMatch)
+        let sub = app.buttons["episode-episode-2"].firstMatch
+        let dub = app.buttons["episode-dub-1"].firstMatch
+        XCTAssertTrue(sub.waitForExistence(timeout: 5))
+        capture("TV Both episode versions")
+        remote.press(.down)
+        capture("TV Version focus")
+        remote.press(.left)
+        XCTAssertTrue(dub.waitForExistence(timeout: 5))
+        XCTAssertFalse(sub.exists)
+        capture("TV Dub selected")
+        remote.press(.right)
+        XCTAssertTrue(sub.waitForExistence(timeout: 5))
+        XCTAssertFalse(dub.exists)
+        remote.press(.down)
+        assertFocused(app.buttons["episode-episode-1"].firstMatch)
+    }
+
+    func testTVUpdateRows() {
+        let app = openTVPage(.home)
+        let remote = XCUIRemote.shared
+        assertFocused(app.buttons["featured-open"].firstMatch)
+        XCTAssertTrue(app.staticTexts["home-section-SUB"].firstMatch.waitForExistence(timeout: 5))
+        remote.press(.down)
+        let first = app.buttons["poster-anime:media-0:SUB:1"].firstMatch
+        assertFocused(first)
+        let label = first.value as? String ?? ""
+        XCTAssertTrue(label.contains("таму"), label)
+        XCTAssertTrue(label.contains("Серыя 1"), label)
+        XCTAssertFalse(label.contains("Субцітры"), label)
+        capture("TV Update times")
+        for _ in 0..<12 { remote.press(.right) }
+        assertFocused(app.buttons["poster-anime:media-0:SUB:13"].firstMatch)
+        capture("TV Scrolled updates")
+        remote.press(.down)
+        let next = app.buttons.matching(NSPredicate(format: "identifier CONTAINS ':DUB:' AND hasFocus == YES"))
+        XCTAssertTrue(next.firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testTVRemotePlayback() {
+        let app = openTVPage(.home)
+        let remote = XCUIRemote.shared
         let featured = app.buttons["featured-open"].firstMatch
-        if !featured.hasFocus { remote.press(.down) }
-        XCTAssertTrue(featured.hasFocus)
+        assertFocused(featured)
+        let focused = app.buttons.matching(NSPredicate(format: "identifier == 'featured-open' AND hasFocus == YES")).firstMatch
+        remote.press(.right)
+        XCTAssertEqual(focused.value as? String, "Далёкі бераг")
+        remote.press(.left)
+        XCTAssertEqual(focused.value as? String, "Горад пасля дажджу")
         capture("TV Featured")
         remote.press(.select)
         let play = app.buttons["Працягнуць"].firstMatch
@@ -46,14 +337,33 @@ import XCTest
         remote.press(.playPause)
         let subtitles = player.cells["Субцітры"]
         XCTAssertTrue(subtitles.waitForExistence(timeout: 5))
+        XCTAssertFalse(player.cells["Subtitles"].exists)
+        XCTAssertEqual(player.cells.matching(identifier: "Субцітры").count, 1)
         remote.press(.up)
         XCTAssertTrue(subtitles.hasFocus)
         remote.press(.select)
         let off = app.cells["Без субцітраў"].firstMatch
         XCTAssertTrue(off.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.cells.matching(NSPredicate(format: "label ENDSWITH 'Anibel.Net'")).firstMatch.exists)
         capture("TV Subtitles")
         remote.press(.menu)
         XCTAssertTrue(off.waitForNonExistence(timeout: 5))
+        remote.press(.right)
+        assertFocused(player.cells["Якасць"])
+        remote.press(.select)
+        let low = app.cells["Да 180p"].firstMatch
+        XCTAssertTrue(low.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.cells["Да 360p"].firstMatch.exists)
+        remote.press(.down)
+        remote.press(.down)
+        remote.press(.select)
+        XCTAssertTrue(low.waitForNonExistence(timeout: 5))
+        remote.press(.select)
+        let selected = app.cells.matching(NSPredicate(format: "label ENDSWITH '180p' AND hasFocus == YES")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        capture("TV Selected quality")
+        remote.press(.menu)
+        XCTAssertTrue(low.waitForNonExistence(timeout: 5))
         remote.press(.menu)
         XCTAssertTrue(player.waitForNonExistence(timeout: 5))
         XCTAssertTrue(play.waitForExistence(timeout: 5))
@@ -84,8 +394,8 @@ import XCTest
             let timeline = app.sliders["player-timeline"]
             let airPlay = app.buttons["AirPlay"]
             XCTAssertTrue(airPlay.isEnabled)
-            let controls = [close, volume, airPlay, pause, timeline, app.buttons["Субцітры"],
-                            app.buttons["Хуткасць"], app.buttons["Інфармацыя"]]
+            let controls = [close, volume, airPlay, pause, timeline, app.buttons["player-subtitles"],
+                            app.buttons["player-quality"], app.buttons["Хуткасць"], app.buttons["Інфармацыя"]]
             for control in controls {
                 XCTAssertTrue(control.isHittable)
                 XCTAssertTrue(bounds.contains(control.frame))
@@ -103,6 +413,18 @@ import XCTest
                 XCTAssertGreaterThanOrEqual(volume.frame.minY, bounds.minY + inset)
             }
         }
+        let quality = app.buttons["player-quality"]
+        quality.tap()
+        let limit = app.buttons["Да 180p"].firstMatch
+        XCTAssertTrue(limit.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Да 360p"].firstMatch.exists)
+        limit.tap()
+        XCTAssertTrue(limit.waitForNonExistence(timeout: 5))
+        quality.tap()
+        XCTAssertTrue(limit.waitForExistence(timeout: 5))
+        capture("Player selected quality")
+        app.buttons["Аўтаматычна"].firstMatch.tap()
+        XCTAssertTrue(limit.waitForNonExistence(timeout: 5))
         app.buttons["Закрыць"].tap()
         XCTAssertTrue(play.waitForExistence(timeout: 5))
     }

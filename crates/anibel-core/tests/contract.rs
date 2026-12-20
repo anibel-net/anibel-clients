@@ -39,6 +39,7 @@ fn media_card_exact_key_set() {
         status: Some("finished".into()),
         language: Some(vec!["sub".into(), "dub".into()]),
         update_type: Some("DUB".into()),
+        released: Some(1_700_000_000_000),
         num: Some(37),
     };
     assert_eq!(
@@ -60,6 +61,7 @@ fn media_card_exact_key_set() {
             "status": "finished",
             "language": ["sub", "dub"],
             "updateType": "DUB",
+            "released": 1700000000000_i64,
             "num": 37
         })
     );

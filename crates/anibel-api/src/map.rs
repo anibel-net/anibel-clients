@@ -140,6 +140,17 @@ fn media_cards_from_field(v: &Value, key: &str) -> Vec<MediaCard> {
 }
 
 fn media_card_from(v: &Value) -> MediaCard {
+    let update_type = str_field(v, "updateType");
+    // Cinema and games list newly added titles. A SUB or DUB entry for a
+    // film must still use the actual episode release, not the title date.
+    let timestamp = match update_type.as_deref() {
+        Some("CINEMA" | "GAMES") => &v["date"]["created"],
+        _ => &v["released"],
+    };
+    let released = timestamp
+        .as_i64()
+        .or_else(|| timestamp.as_str()?.parse().ok())
+        .filter(|ms| (1..=253_402_300_799_999).contains(ms)); // through year 9999
     MediaCard {
         media_id: str_field(v, "mediaId").unwrap_or_default(),
         media_type: str_field(v, "mediaType").unwrap_or_default(),
@@ -151,7 +162,8 @@ fn media_card_from(v: &Value) -> MediaCard {
         genres: str_vec_opt(v, "genres"),
         status: str_field(v, "status"),
         language: str_vec_opt(v, "language"),
-        update_type: str_field(v, "updateType"),
+        update_type,
+        released,
         num: i64_field(v, "num"),
     }
 }

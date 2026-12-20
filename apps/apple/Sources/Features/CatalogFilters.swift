@@ -7,8 +7,8 @@ enum CatalogFilter: String, CaseIterable, Identifiable, Sendable {
     var label: String {
         switch self {
         case .format: "Фармат"; case .year: "Год"; case .genre: "Жанр"; case .studio: "Студыя"
-        case .language: "Мова"; case .status: "Статус"; case .country: "Краіна"
-        case .translators: "Пераклад"; case .editors: "Рэдактура"; case .dubbers: "Агучка"
+        case .language: "Субцітры і агучка"; case .status: "Статус"; case .country: "Краіна"
+        case .translators: "Пераклад"; case .editors: "Рэдактура"; case .dubbers: "Акцёры агучкі"
         case .audioEngineers: "Праца з гукам"; case .programmers: "Праграмаванне"
         case .typpers: "Вёрстка"; case .cleanners: "Ачыстка"
         }
@@ -50,39 +50,33 @@ struct CatalogFiltersSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var state: LoadState<CatalogFilters> = .loading
     var body: some View {
-        NavigationStack {
-            Group {
-                switch state {
-                case .loading: ProgressView("Загрузка фільтраў…")
-                case .failed(let message): FailureView(message: message) { Task { await load() } }
-                case .ready(let data):
-                    List {
-                        ForEach(CatalogFilter.allCases) { key in
-                            let values = key.options(data, kind: kind)
-                            if !values.isEmpty {
-                                NavigationLink {
-                                    CatalogFilterOptions(key: key, values: values, selection: $selection)
-                                } label: {
-                                    HStack { Text(key.label); Spacer(); Text((selection[key] ?? []).sorted().map(metadataLabel).joined(separator: ", ")).foregroundStyle(.secondary).lineLimit(1) }
-                                }.accessibilityIdentifier("filter-" + key.rawValue)
-                            }
-                        }
-                    }
-                }
+        Group {
+            switch state {
+            case .loading: ProgressView("Загрузка фільтраў…")
+            case .failed(let message): FailureView(message: message) { Task { await load() } }
+            case .ready(let data):
+                #if os(tvOS)
+                TVCatalogFilters(kind: kind, data: data, selection: $selection)
+                #else
+                List { CatalogFilterLinks(keys: CatalogFilter.allCases, kind: kind, data: data, selection: $selection) }
+                #endif
             }
-            .navigationTitle("Фільтры").inlinePageTitle().softScrollEdges()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Скінуць") { selection = [:] }.disabled(selection.isEmpty).accessibilityIdentifier("filters-clear") }
-                ToolbarItem(placement: .primaryAction) { Button("Гатова", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("filters-done") }
-            }
-            .task(id: kind) { await load() }
-        }.softScrollEdges()
+        }
+        #if !os(tvOS)
+        .navigationTitle("Фільтры").inlinePageTitle().softScrollEdges()
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Скінуць") { selection = [:] }.disabled(selection.isEmpty).accessibilityIdentifier("filters-clear") }
+            ToolbarItem(placement: .primaryAction) { Button("Гатова", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("filters-done") }
+        }
+        #endif
+        .task(id: kind) { await load() }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 480)
         #endif
     }
     private func load() async {
         guard let core = model.core else { return }
+        if case .ready = state { return }
         state = .loading
         do {
             let value: CatalogFilters = try await core.call(.filters, ["mediaType": .string(kind.rawValue)])
@@ -92,13 +86,70 @@ struct CatalogFiltersSheet: View {
     }
 }
 
+struct CatalogFilterLinks: View {
+    let keys: [CatalogFilter]
+    let kind: CatalogKind
+    let data: CatalogFilters
+    @Binding var selection: [CatalogFilter: Set<String>]
+
+    var body: some View {
+        ForEach(keys) { key in
+            let values = key.options(data, kind: kind)
+            if !values.isEmpty {
+                NavigationLink {
+                    CatalogFilterOptions(key: key, values: values, selection: $selection)
+                } label: {
+                    LabeledContent(key.label, value: (selection[key] ?? []).sorted().map(metadataLabel).joined(separator: ", "))
+                        .lineLimit(1)
+                }.accessibilityIdentifier("filter-" + key.rawValue)
+            }
+        }
+    }
+}
+
 private struct CatalogFilterOptions: View {
     let key: CatalogFilter
     let values: [String]
     @Binding var selection: [CatalogFilter: Set<String>]
     @State private var query = ""
     var body: some View {
-        List(values.filter { query.isEmpty || metadataLabel($0).localizedStandardContains(query) }, id: \.self) { value in
+        #if os(tvOS)
+        TVSettingsPanel(title: key.label, symbol: "checklist", explanation: selectionSummary,
+                        search: values.count > 12 ? $query : nil) {
+            options
+        }
+        #else
+        List { options }
+            .navigationTitle(key.label).inlinePageTitle().softScrollEdges()
+            .searchable(text: $query, prompt: "Пошук")
+        #endif
+    }
+
+    #if os(tvOS)
+    private var selectionSummary: String {
+        guard let choices = selection[key], !choices.isEmpty else {
+            return key.single ? "Выберыце адзін варыянт." : "Можна выбраць некалькі варыянтаў."
+        }
+        return choices.sorted().map(metadataLabel).joined(separator: ", ")
+    }
+    #endif
+
+    private var options: some View {
+        let matches = values.filter { query.isEmpty || metadataLabel($0).localizedStandardContains(query) }
+        return Group {
+            if matches.isEmpty { Text("Нічога не знойдзена").foregroundStyle(.secondary) }
+            CatalogOptionRows(key: key, values: matches, selection: $selection)
+        }
+    }
+}
+
+struct CatalogOptionRows: View {
+    let key: CatalogFilter
+    let values: [String]
+    @Binding var selection: [CatalogFilter: Set<String>]
+
+    var body: some View {
+        ForEach(values, id: \.self) { value in
             let selected = selection[key]?.contains(value) == true
             Button {
                 var choices = selection[key] ?? []
@@ -110,7 +161,5 @@ private struct CatalogFilterOptions: View {
                 HStack { Text(metadataLabel(value)); Spacer(); if selected { Image(systemName: "checkmark") } }
             }.accessibilityValue(selected ? "Выбрана" : "Не выбрана").accessibilityIdentifier("filter-option-" + key.rawValue + "-" + value)
         }
-        .navigationTitle(key.label).inlinePageTitle().softScrollEdges()
-        .searchable(text: $query, prompt: "Пошук")
     }
 }

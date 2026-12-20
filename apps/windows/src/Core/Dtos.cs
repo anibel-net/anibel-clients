@@ -30,6 +30,7 @@ public sealed class MediaCard
     public string? Status { get; set; }
     public string[]? Language { get; set; }
     public string? UpdateType { get; set; }
+    public long? Released { get; set; }
     public long? Num { get; set; }
 }
 

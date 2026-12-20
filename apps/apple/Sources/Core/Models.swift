@@ -21,10 +21,29 @@ struct MediaCard: Codable, Hashable, Identifiable, Sendable {
     var year: Int?
     var rating: Double?
     var genres: [String]?
+    var language: [String]?
     var updateType: String?
+    var released: Int64?
     var num: Int?
     var id: String { "\(mediaType):\(mediaId):\(updateType ?? ""):\(num ?? 0)" }
     var name: String { title?.text ?? "Без назвы" }
+    var versionLabel: String? {
+        guard mediaType == "anime" || mediaType == "cinema" else { return nil }
+        // A release describes one version. Catalog entries list every available version.
+        if let update = updateType?.lowercased(), update == "sub" || update == "dub" {
+            return metadataLabel(update)
+        }
+        let available = Set((language ?? []).map { $0.lowercased() })
+        let names = ["sub", "dub"].filter(available.contains).map(metadataLabel)
+        return names.isEmpty ? nil : names.joined(separator: " · ")
+    }
+    var badge: String {
+        switch mediaType {
+        case "games": "Гульня"
+        case "books": "Кніга"
+        default: versionLabel ?? metadataLabel(mediaType)
+        }
+    }
     var subtitle: String {
         return [year.map(String.init), genres?.first.map(metadataLabel)].compactMap { $0 }.joined(separator: " · ")
     }
@@ -33,6 +52,34 @@ struct MediaCard: Codable, Hashable, Identifiable, Sendable {
         if mediaType == "manga" { return "Раздзел \(num)" }
         if mediaType == "anime" || mediaType == "cinema" { return "Серыя \(num)" }
         return nil
+    }
+
+    // Match the site's calendar day even when the viewer is outside Belarus.
+    func releaseLabel(at now: Date) -> String? {
+        guard let released, released > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: Double(released) / 1_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Minsk")!
+        let elapsed = now.timeIntervalSince(date)
+        if elapsed >= 0 {
+            if elapsed < 60 { return "Толькі што" }
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = Locale(identifier: "be")
+            if elapsed < 3_600 {
+                return formatter.localizedString(from: DateComponents(minute: -Int(elapsed / 60)))
+            }
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                                               to: calendar.startOfDay(for: now)).day
+            switch days {
+            case 0: return "Сёння"
+            case 1: return "Учора"
+            case let days? where (2...6).contains(days):
+                return formatter.localizedString(from: DateComponents(day: -days))
+            default: break
+            }
+        }
+        return date.formatted(.verbatim("\(day: .twoDigits).\(month: .twoDigits).\(year: .defaultDigits)",
+                                        timeZone: calendar.timeZone, calendar: calendar))
     }
 }
 
@@ -64,7 +111,9 @@ struct MediaDetail: Decodable, Sendable {
     let chapters: [Chapter]
     let relations: [MediaCard]
     let recommendations: [MediaCard]
-    var card: MediaCard { MediaCard(mediaId: mediaId, mediaType: mediaType, slug: slug, title: title, poster: poster, year: year, rating: rating, genres: genres) }
+    var hasEpisodes: Bool { mediaType == "anime" || mediaType == "cinema" }
+    var canContinue: Bool { hasEpisodes || mediaType == "manga" }
+    var card: MediaCard { MediaCard(mediaId: mediaId, mediaType: mediaType, slug: slug, title: title, poster: poster, year: year, rating: rating, genres: genres, language: language) }
     var name: String { title?.text ?? "Без назвы" }
     var websiteURL: URL { URL(string: "https://anibel.net")!.appendingPathComponent(mediaType).appendingPathComponent(slug) }
     var credits: [LocalizationCredit] {
@@ -235,6 +284,7 @@ struct PlaybackOpen: Decodable, Sendable {
 struct PlaybackIntent: Decodable, Sendable {
     enum Kind: String, Decodable, Sendable { case native, embed, pendingNative }
     let kind: Kind
+    let pageUrl: String?
     let videoSrc: String?
     let audioSrc: String?
     let subtitles: [SubtitleTrack]

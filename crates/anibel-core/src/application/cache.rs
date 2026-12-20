@@ -67,10 +67,12 @@ impl Cache {
     }
 
     pub fn key(&self, op: &str, args: &Value) -> String {
-        // Old cached comment pages did not include the reply tree.
+        // Invalidate only responses that lacked fields used by the clients.
         let op = match op {
             "comments" => "comments-tree-v1",
             "media" => "media-credits-v1",
+            "updates" => "updates-time-v1",
+            "updatesPage" => "updatesPage-time-v1",
             _ => op,
         };
         hash(&serde_json::to_string(&(&self.endpoint, &self.scope, op, args)).expect("JSON value"))

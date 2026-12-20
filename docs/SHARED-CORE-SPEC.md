@@ -35,6 +35,11 @@ The API adapter preserves these role names and contributor names. Native clients
 choose the labels and layout. Older media cache entries without credits are not
 reused.
 
+Cards returned by `updates` and `updatesPage` include an optional `released`
+timestamp in Unix milliseconds. For subtitles, dubs and manga this is the
+episode or chapter release. For the cinema and games rows this is the date the
+title was added. Native clients format this time separately from the title year.
+
 ## Structure
 
 ```text

@@ -17,6 +17,9 @@ struct ReaderView: View {
             case .loading: ProgressView("Загрузка раздзела…")
             case .failed(let message): FailureView(message: message) { Task { await load() } }
             case .ready(let page):
+                #if os(tvOS)
+                TVReaderView(page: page) { number = $0 }
+                #else
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -37,6 +40,7 @@ struct ReaderView: View {
                         }.frame(maxWidth: .infinity)
                     }.onChange(of: number) { _, _ in proxy.scrollTo("start") }
                 }
+                #endif
             }
         }
         .navigationTitle("Раздзел \((number ?? initial.number).formatted())")

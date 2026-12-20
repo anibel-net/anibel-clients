@@ -12,27 +12,64 @@ struct FailureView: View {
 
 struct CoverImage: View {
     let address: String?
+    var fallback: String? = nil
     var body: some View {
         GeometryReader { geometry in
-            RemoteImage(address: address) { phase in
+            RemoteImage(address: imageURL(address) == nil ? fallback : address) { phase in
                 if let image = phase.image { image.resizable().scaledToFill() }
-                else { Rectangle().fill(.quaternary).overlay { Image(systemName: "photo").font(.title).foregroundStyle(.secondary) } }
+                else if phase.error != nil, let fallback, address != fallback, imageURL(address) != nil {
+                    RemoteImage(address: fallback) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() }
+                        else { Rectangle().fill(.quaternary) }
+                    }
+                } else {
+                    Rectangle().fill(.quaternary).overlay {
+                        if phase.error != nil || imageURL(address) == nil {
+                            Image(systemName: "photo").font(.title).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
         }
     }
 }
 
+// One clock per update row. Mixed rows and catalog results keep their format label.
+enum PosterBadge {
+    case format
+    case updated(Date)
+
+    func label(for card: MediaCard) -> String? {
+        switch self {
+        case .format: card.badge
+        case .updated(let date): card.releaseLabel(at: date)
+        }
+    }
+}
+
+struct PosterBadges<Content: View>: View {
+    let section: UpdateKind?
+    @ViewBuilder let content: (PosterBadge) -> Content
+
+    var body: some View {
+        if let section, section != .all {
+            TimelineView(.periodic(from: .now, by: 60)) { tick in content(.updated(tick.date)) }
+        } else {
+            content(.format)
+        }
+    }
+}
+
+#if !os(tvOS)
 struct TitleGrid: View {
     let cards: [MediaCard]
-    #if os(tvOS)
-    private let width: CGFloat = 240
-    #else
-    private let width: CGFloat = 148
-    #endif
+    var section: UpdateKind?
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 18)], alignment: .leading, spacing: 24) {
-            ForEach(cards) { card in
-                TitleCard(card: card)
+        PosterBadges(section: section) { badge in
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 18)], alignment: .leading, spacing: 24) {
+                ForEach(cards) { card in
+                    TitleCard(card: card, badge: badge)
+                }
             }
         }
     }
@@ -40,32 +77,35 @@ struct TitleGrid: View {
 
 struct TitleCard: View {
     let card: MediaCard
+    var badge: PosterBadge = .format
     var body: some View {
+        let label = badge.label(for: card)
         NavigationLink(value: card) {
             VStack(alignment: .leading, spacing: 6) {
                 Color.clear.aspectRatio(2 / 3, contentMode: .fit)
                     .overlay { CoverImage(address: card.poster) }
-                    .overlay(alignment: .topTrailing) {
-                        if let kind = card.updateType?.lowercased(), kind == "dub" || kind == "sub" {
-                            Image(systemName: kind == "dub" ? "mic.fill" : "captions.bubble.fill")
-                                .font(.caption).foregroundStyle(.white).padding(6).background(.black.opacity(0.65), in: .rect(cornerRadius: 7)).padding(7)
+                    .overlay(alignment: .topLeading) {
+                        if let label {
+                            Text(label)
+                                .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                                .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 4)
+                                .background(.black.opacity(0.78), in: .capsule).padding(7)
                         }
                     }
                     .clipShape(.rect(cornerRadius: 12))
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)) }
                 Text(card.name).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true).frame(maxWidth: .infinity, alignment: .leading)
-                if !card.subtitle.isEmpty { Text(card.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                if let update = card.updateLabel { Text(update).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                if let update = card.updateLabel { Text(update).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                else if !card.subtitle.isEmpty { Text(card.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }.contentShape(Rectangle())
         }
-        #if os(tvOS)
-        .buttonStyle(.card)
-        #else
         .buttonStyle(.plain)
-        #endif
         .accessibilityLabel(card.name)
+        .accessibilityValue([label, card.updateLabel].compactMap { $0 }.joined(separator: ", "))
     }
 }
+
+#endif
 
 extension Color {
     static var appBackground: Color {
@@ -80,12 +120,12 @@ extension Color {
 }
 
 extension View {
+    #if !os(tvOS)
     func primaryMediaAction() -> some View {
         self.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
-            #if !os(tvOS)
             .tint(.primary).foregroundStyle(Color.appBackground)
-            #endif
     }
+    #endif
 
     @ViewBuilder func inlinePageTitle() -> some View {
         #if os(iOS)
@@ -98,15 +138,9 @@ extension View {
         if #available(iOS 26, macOS 26, tvOS 26, *) { self.scrollEdgeEffectStyle(.soft, for: .all) }
         else { self }
     }
-    @ViewBuilder func pullToRefresh(_ action: @escaping @Sendable () async -> Void) -> some View {
-        #if os(tvOS)
-        self
-        #else
-        self.refreshable(action: action)
-        #endif
-    }
 }
 
+#if !os(tvOS)
 struct AccountAvatar: View {
     let address: String?
     var name: String? = nil
@@ -121,3 +155,4 @@ struct AccountAvatar: View {
         }.frame(width: size, height: size).clipShape(.circle).accessibilityHidden(true)
     }
 }
+#endif
