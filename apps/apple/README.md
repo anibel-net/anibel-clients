@@ -1,5 +1,7 @@
 # Anibel.Net for Apple devices
 
+[Як усталяваць Anibel.Net](INSTALL.md) · [Download Apple builds](https://github.com/anibel-net/anibel-clients/actions/workflows/apple.yml)
+
 One SwiftUI app target supports iOS 17+, tvOS 17+ and macOS 14+.
 The tvOS build also includes a Top Shelf extension.
 Rust protocol 2 owns catalog, search, account state, media choices and history.
@@ -71,15 +73,18 @@ turn subtitles off. Press Back to close the menu, then Back to leave the player.
 
 ## Setup
 
-Install full Xcode, accept its first-launch setup and select its command-line
-tools. Xcode 27 or later is needed for the native image cache API. Install Rust with
-rustup, then add the targets you need:
+Install full Xcode 27 or later, complete first-launch setup and select its
+command-line tools. Install [rustup](https://rustup.rs/). From the repository
+root, install the Rust toolchain selected by `rust-toolchain.toml`.
 
 ```sh
-rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
-rustup target add --toolchain 1.95.0 aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-tvos aarch64-apple-tvos-sim x86_64-apple-darwin
+rustup toolchain install --no-self-update
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-tvos aarch64-apple-tvos-sim x86_64-apple-darwin
 bash scripts/apple.sh prepare
 ```
+
+This list covers all destinations on an Apple silicon Mac. For a single
+device, install only the target in the [installation guide](INSTALL.md).
 
 The last command downloads five subtitle frameworks to `artifacts/apple/subtitles`
 and verifies their published SHA-256 values. It deletes download staging files.
@@ -112,7 +117,7 @@ and does not insert rows into the page.
 
 ## Build and install
 
-Run from any directory using the script's path:
+Run the following commands from the repository root.
 
 ```sh
 bash scripts/apple.sh build macos
@@ -124,10 +129,12 @@ To run the app on a simulator, open the project in Xcode. Choose an iPhone or
 Apple TV simulator as the run destination and press Command-R. Xcode 27 opens
 the simulator in [Device Hub](https://developer.apple.com/documentation/xcode/device-hub/).
 
-For a physical device, first pair it in Xcode. For iPhone, enable Developer Mode.
-For Apple TV, use Remotes and Devices > Remote App and Devices on the same network.
-Select the user's Personal Team and a unique local bundle ID in Xcode, or put
-these settings in ignored `apps/apple/Config/Local.xcconfig`:
+For a physical device, [pair it with Xcode](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub)
+and sign in to Xcode with your Apple Account. Enable Developer Mode on iPhone.
+For Apple TV, open Settings → Remotes and Devices → Remote App and Devices.
+On the same network, select File → Pair Nearby Device in Device Hub. Select
+Apple TV, choose the device and enter its code. Set your team and a unique
+base ID in the ignored file `apps/apple/Config/Local.xcconfig`.
 
 ```text
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
@@ -138,7 +145,8 @@ The TV extension uses the same base ID with `.TopShelf` appended. Xcode must
 sign both bundles with your team. Build and install with that local identity.
 
 ```sh
-bash scripts/apple.sh install DEVICE_ID -allowProvisioningUpdates
+xcrun devicectl list devices
+bash scripts/apple.sh install DEVICE_ID -allowProvisioningUpdates -allowProvisioningDeviceRegistration
 ```
 
 No account or team ID is stored in the shared project. A free Personal Team's
@@ -193,7 +201,27 @@ The UI tests use a temporary directory and a local server. They skip Keychain
 access. Only Debug builds accept the test directory. Stop the fixture server
 and remove its media from `artifacts/apple/fixtures` after testing.
 
-## Local packages
+## CI downloads and local packages
+
+The [Apple workflow](../../.github/workflows/apple.yml) checks pull requests,
+Apple-related pushes to `main` and manual runs. It uses GitHub's
+[Xcode 27 runner](https://github.com/actions/runner-images/issues/15397).
+It runs Rust checks and native Mac tests with the local server, compiles both
+simulator apps and checks all three device packages. Simulator UI tests
+remain separate. Push and manual runs upload three artifacts for 14 days.
+No Apple account, signing key or release token is needed in CI.
+
+| Artifact | Contents | Installation |
+|---|---|---|
+| `Anibel.Net-ios` | Unsigned iPhone and iPad IPA | Sign for the destination device |
+| `Anibel.Net-tvos` | Unsigned Apple TV IPA with Top Shelf | Sign the extension first, then the app |
+| `Anibel.Net-macos` | Universal DMG and ZIP | Copy the app to Applications |
+
+Sign in to GitHub, open a [successful run](https://github.com/anibel-net/anibel-clients/actions/workflows/apple.yml)
+and select an artifact. Extract the outer ZIP. In the folder containing
+`SHA256SUMS`, run `shasum -a 256 -c SHA256SUMS`. Each download contains
+the install guide, dependency notices and the Rust lockfile.
+To build the same files on a Mac, run the commands below.
 
 ```sh
 bash scripts/apple.sh package macos
@@ -207,8 +235,9 @@ explicit Open Anyway action on a downloaded app. Device packages are separate
 unsigned IPAs. Packaging removes profiles and signatures from the app and any
 embedded extension in the staging copy. Sign each bundle with a matching
 profile before installation. For tvOS, sign the extension first. Outputs are in
-`artifacts/apple/releases/VERSION-PLATFORM`. Each package needs a fresh output
-directory. Packaging does not push, tag, upload or publish.
+`artifacts/apple/releases/VERSION-BUILD-PLATFORM`. Move a previous output
+folder before packaging the same version and build again. The script leaves
+existing outputs untouched. Local packaging does not publish a release.
 
 Updates use manual app replacement or a new local build. Keep data outside the
 app bundle. Public releases must include dependency notices and the source/build

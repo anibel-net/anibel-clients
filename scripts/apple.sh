@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:/opt/homebrew/bin:$PATH"
 project="$root/apps/apple/Anibel.xcodeproj"
 action="${1:-help}"
 [[ $# -gt 0 ]] && shift
@@ -17,6 +18,20 @@ destination() {
 }
 product_path() {
     xcodebuild "${build_args[@]}" -showBuildSettings -json | python3 -c 'import json,sys; s=next(x["buildSettings"] for x in json.load(sys.stdin) if x["target"]=="Anibel"); print(s["BUILT_PRODUCTS_DIR"]+"/"+s["FULL_PRODUCT_NAME"])'
+}
+check_device_bundle() {
+    local component="$1" sdk="$2" plist="$1/Info.plist" executable
+    executable="$(plutil -extract CFBundleExecutable raw "$plist")"
+    [[ "$(plutil -extract DTPlatformName raw "$plist")" == "$sdk" &&
+       "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$version" &&
+       "$(plutil -extract CFBundleVersion raw "$plist")" == "$build" ]] ||
+        { echo "Incorrect platform or version in ${component##*/}" >&2; exit 1; }
+    xcrun lipo "$component/$executable" -verify_arch arm64
+    if [[ -e "$component/embedded.mobileprovision" || -e "$component/_CodeSignature" ]] ||
+        codesign -d "$component" 2>/dev/null; then
+        echo "Expected an unsigned device bundle: ${component##*/}" >&2
+        exit 1
+    fi
 }
 case "$action" in
     prepare) prepare ;;
@@ -39,18 +54,33 @@ case "$action" in
         bundle="${app##*/}"
         name="${bundle%.app}"
         [[ -d "$app" && "$bundle" == *.app && -n "$name" ]] || { echo 'Invalid app product' >&2; exit 1; }
-        version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${app}/$([[ "$platform" == macos ]] && echo Contents/)Info.plist")
-        output="$root/artifacts/apple/releases/$version-$platform"
+        info="$app/Info.plist"
+        if [[ "$platform" == macos ]]; then info="$app/Contents/Info.plist"; fi
+        version="$(plutil -extract CFBundleShortVersionString raw "$info")"
+        build="$(plutil -extract CFBundleVersion raw "$info")"
+        [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,2}$ && "$build" =~ ^[0-9]+$ ]] ||
+            { echo 'Invalid app version or build number' >&2; exit 1; }
+        output="$root/artifacts/apple/releases/$version-$build-$platform"
         mkdir -p "$(dirname "$output")"
-        mkdir "$output"
+        [[ ! -e "$output" && ! -L "$output" ]] || { echo "Output already exists: $output" >&2; exit 1; }
         staging="$(mktemp -d "$root/artifacts/apple/package.XXXXXX")"
         cleanup() { case "$staging" in "$root/artifacts/apple/"package.*) rm -rf "$staging" ;; *) echo 'Invalid staging path' >&2 ;; esac; }
         trap cleanup EXIT
+        packages="$staging/packages"
+        mkdir "$packages"
         if [[ "$platform" == macos ]]; then
-            ditto "$app" "$staging/$bundle"
-            ln -s /Applications "$staging/Applications"
-            hdiutil create -quiet -volname "$name" -srcfolder "$staging" -format UDZO "$output/$name-$version-macOS-universal.dmg"
-            ditto -c -k --keepParent "$app" "$output/$name-$version-macOS-universal.zip"
+            ditto "$app" "$staging/disk/$bundle"
+            ln -s /Applications "$staging/disk/Applications"
+            disk="$packages/$name-$version-macOS-universal.dmg"
+            archive="$packages/$name-$version-macOS-universal.zip"
+            hdiutil create -quiet -volname "$name" -srcfolder "$staging/disk" -format UDZO "$disk"
+            hdiutil verify -quiet "$disk"
+            ditto -c -k --keepParent "$app" "$archive"
+            ditto -x -k "$archive" "$staging/check"
+            codesign --verify --deep --strict "$staging/check/$bundle"
+            for arch in arm64 x86_64; do
+                xcrun lipo "$staging/check/$bundle/Contents/MacOS/$name" -verify_arch "$arch"
+            done
         else
             mkdir -p "$staging/Payload"
             staged_app="$staging/Payload/$bundle"
@@ -65,8 +95,29 @@ case "$action" in
                 fi
                 rm -rf "$component/_CodeSignature"
             done
-            ditto -c -k --keepParent "$staging/Payload" "$output/$name-$version-$platform-unsigned.ipa"
+            archive="$packages/$name-$version-$platform-unsigned.ipa"
+            ditto -c -k --keepParent "$staging/Payload" "$archive"
+            ditto -x -k "$archive" "$staging/check"
+            checked="$staging/check/Payload/$bundle"
+            if [[ "$platform" == tvos ]]; then
+                check_device_bundle "$checked" appletvos
+                extension="$checked/PlugIns/TopShelf.appex"
+                check_device_bundle "$extension" appletvos
+                parent_id="$(plutil -extract CFBundleIdentifier raw "$checked/Info.plist")"
+                [[ "$(plutil -extract CFBundleIdentifier raw "$extension/Info.plist")" == "$parent_id.TopShelf" &&
+                   "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$extension/Info.plist")" == com.apple.tv-top-shelf ]] ||
+                    { echo 'Invalid Top Shelf extension' >&2; exit 1; }
+            else
+                check_device_bundle "$checked" iphoneos
+                [[ ! -e "$checked/PlugIns/TopShelf.appex" ]] || { echo 'Unexpected TV extension in iOS app' >&2; exit 1; }
+            fi
         fi
+        (cd "$packages" && shasum -a 256 ./* > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+        cp "$root/apps/apple/INSTALL.md" "$packages/"
+        python3 "$root/scripts/apple-notices.py" "$platform" "$packages/Notices"
+        mkdir "$output"
+        mv "$packages"/* "$output/"
+        echo "Checked packages: $output"
         ;;
     install)
         device="${1:?Specify a paired device ID}"; shift

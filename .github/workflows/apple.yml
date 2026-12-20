@@ -1,36 +1,80 @@
 name: Apple
+
 on:
+  workflow_dispatch:
   pull_request:
-    paths: ["apps/apple/**", "crates/**", "Cargo.*", "rust-toolchain.toml", "scripts/*apple*", ".github/workflows/apple.yml"]
+    paths: &apple_paths
+      - apps/apple/**
+      - apps/android/app/src/main/res/drawable-nodpi/anibel_logo.png
+      - crates/**
+      - Cargo.*
+      - rust-toolchain.toml
+      - scripts/*apple*
+      - .github/workflows/apple.yml
+      - LICENSE
   push:
     branches: [main]
-    paths: ["apps/apple/**", "crates/**", "Cargo.*", "rust-toolchain.toml", "scripts/*apple*", ".github/workflows/apple.yml"]
+    paths: *apple_paths
+
 permissions:
   contents: read
+
+concurrency:
+  group: apple-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 jobs:
   check:
-    runs-on: macos-latest
+    name: ${{ matrix.platform }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            targets: aarch64-apple-ios aarch64-apple-ios-sim
+          - platform: tvos
+            targets: aarch64-apple-tvos aarch64-apple-tvos-sim
+          - platform: macos
+            targets: x86_64-apple-darwin
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          components: rustfmt, clippy
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-tvos,aarch64-apple-tvos-sim
-      - name: Rust checks
+          persist-credentials: false
+      - name: Prepare Xcode and Rust targets
+        run: |
+          xcodebuild -version
+          rustup toolchain install --no-self-update
+          rustup target add ${{ matrix.targets }}
+          rustc --version
+      - name: Check the Rust workspace
+        if: matrix.platform == 'macos'
         run: |
           cargo fmt --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
-      - name: Prepare subtitles and local media
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+      - name: Run Mac tests with local playback fixtures
+        if: matrix.platform == 'macos'
         run: |
-          bash scripts/apple.sh prepare
           xcrun swift scripts/create-apple-playback-fixture.swift
-      - name: Native tests and platform builds
-        run: |
           python3 scripts/apple-fixtures.py &
           fixture_pid=$!
-          trap 'kill "$fixture_pid"' EXIT
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 8 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:8774/episode-preview.png -o /dev/null
+          kill -0 "$fixture_pid"
           ANIBEL_FIXTURE_SERVER=1 TEST_RUNNER_ANIBEL_FIXTURE_SERVER=1 bash scripts/apple.sh test
-          for sdk in 'iOS Simulator' 'tvOS Simulator' 'iOS' 'tvOS'; do
-            xcodebuild -project apps/apple/Anibel.xcodeproj -scheme Anibel -destination "generic/platform=$sdk" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
-          done
+      - name: Compile the simulator app
+        if: matrix.platform != 'macos'
+        run: bash scripts/apple.sh build "${{ matrix.platform }}-sim" CODE_SIGNING_ALLOWED=NO
+      - name: Build and verify packages
+        run: bash scripts/apple.sh package "${{ matrix.platform }}"
+      - name: Upload packages, checksums and installation guide
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Anibel.Net-${{ matrix.platform }}
+          path: artifacts/apple/releases/*-${{ matrix.platform }}/
+          if-no-files-found: error
+          retention-days: 14

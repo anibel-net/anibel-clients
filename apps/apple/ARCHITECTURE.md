@@ -77,8 +77,9 @@ free Apple Account in Xcode.
 - [Playback inputs](../../crates/anibel-player/src/player.rs) include HLS, DASH,
   external embeds, ASS subtitles and font files. Native video support alone does
   not establish full playback support.
-- The Apple CI job checks Rust, native Mac tests and unsigned platform builds.
-  It does not publish releases. Its first remote run has not been checked.
+- The Apple workflow checks Rust, native Mac tests, simulator builds and
+  [install packages](README.md#ci-downloads-and-local-packages).
+  It does not publish releases.
 
 ## Project layout
 
@@ -438,9 +439,8 @@ its private files. Test data retention across renewal and version updates.
 
 ### Script path: after Xcode setup works
 
-Add one `scripts/apple.sh` entry point for build, install and package operations.
-It must check tools and targets before work. It must not collect Apple passwords
-or install new SDKs as a hidden build step. Use the account already set up in Xcode.
+Use `scripts/apple.sh` for builds, installs and packages. The script uses the
+Apple Account already set up in Xcode. See the [install guide](INSTALL.md).
 
 The device command uses the same base ID for the app and its TV extension.
 
@@ -465,8 +465,8 @@ An expired app cannot run its own update screen.
 
 ### Optional IPA path
 
-CI can build an unsigned device app and package it as `Payload/Anibel.Net.app` in an
-IPA. Make separate iOS and tvOS files. A simulator app is not a device IPA.
+CI packages each unsigned device app as `Payload/Anibel.Net.app` in its own
+IPA. The iOS and tvOS simulator builds run as separate compile checks.
 The tvOS app includes `PlugIns/TopShelf.appex`. Sign this bundle with a matching
 `.TopShelf` profile before signing the parent. Only tvOS needs the second ID.
 Do not rely on Xcode distribution export working with a Personal Team.
@@ -515,7 +515,21 @@ loss of that key can require users to install a new app manually. Keep a secure
 backup. An automatic updater must verify signatures; a SHA-256 file on the same
 download page is only a file-integrity check.
 
-## Release and CI plan
+## CI and future releases
+
+[Apple CI](../../.github/workflows/apple.yml) runs three jobs on GitHub's
+[Xcode 27 image](https://github.com/actions/runner-images/issues/15397).
+The Mac job checks Rust, runs Mac tests against a local server, verifies the
+DMG and checks the app signature and both CPU types in the extracted ZIP.
+Each device job compiles its simulator target, builds an unsigned IPA and
+checks the extracted device bundle. Only tvOS includes the Top Shelf extension.
+The extension must match the parent app ID and version. Package checks run
+on pull requests too. Only pushes to main and manual runs upload artifacts.
+Each artifact includes SHA-256 checksums, an installation guide and notices
+from the Apple libraries and the Rust dependencies selected for that platform.
+The workflow has read access to repository contents and no signing credentials.
+
+### Future tagged releases
 
 Use a new Apple tag family, proposed as `apple-vX.Y.Z` and
 `apple-vX.Y.Z-beta.N`. Keep one Apple version file for `MARKETING_VERSION` and
@@ -538,10 +552,8 @@ after a runtime check; an Intel slice compiled on Apple silicon is not that chec
 Keep source revisions and build tool versions with release records. Keep debug
 symbols as bounded release support artifacts, outside Git source history.
 
-Add an Apple workflow on macOS. Build Rust and Swift from the same commit.
-PR checks need no Apple login: run Mac and simulator tests, then compile unsigned
-iPhone and Apple TV device builds. A release job packages checked outputs into a
-draft. Publishing, pushing and tagging still require user instructions.
+A future release job could use the checked outputs to prepare a draft. The
+current workflow creates no tags or GitHub releases.
 
 Use public release assets for anonymous downloads. If source is private, use a
 separate public release repository, as the current clients permit. Keep release
@@ -621,8 +633,9 @@ simulators passed the player checks in portrait and both landscape directions.
 The Apple TV 4K simulator passed the remote navigation, full screen playback,
 version switch, subtitle menu, quality menu, paging and Back checks. Public
 Top Shelf cards and title links were also checked in the simulator.
-The AirPlay checks cover the button only.
-Playback on a physical receiver still needs a device test.
+The signed tvOS app and extension were installed on Apple TV 4K running
+tvOS 27.3. The app launched, Top Shelf ran and native video playback was
+verified on the TV. The AirPlay checks cover the button only.
 
 ## Earlier checks, 2026-10-18
 
@@ -649,7 +662,7 @@ Playback on a physical receiver still needs a device test.
 - Local packaging produces a universal Mac DMG/ZIP and separate unsigned device
   IPAs. No release was uploaded or published.
 
-Physical Apple TV, Intel runtime behavior, live source playback on iPhone,
+Intel runtime behavior, live source playback on iPhone,
 free-team profile renewal, third-party IPA signing and replacing a downloaded
 Mac app remain unchecked. Background downloads and automatic updates remain
 later work. The current app does not claim those paths work from compilation.

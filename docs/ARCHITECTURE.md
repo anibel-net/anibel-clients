@@ -49,6 +49,6 @@ The gate around cached reads and mutations prevents stale requests from restorin
 - [Linux build and local checks](../apps/linux/README.md)
 - [Linux Flatpak and releases](../apps/linux/RELEASING.md)
 
-CI checks all Rust packages, Windows native playback and release update packages, Android build, lint, JVM contracts and local emulator playback. The Apple workflow runs Mac tests and builds the iOS and tvOS targets. Device tests are separate from assembly and package validation. Windows 10 runtime support needs device validation.
+CI checks all Rust packages, Windows native playback and release update packages, Android build, lint, JVM contracts and local emulator playback. The Apple workflow runs Mac tests, builds iOS and tvOS simulator apps and verifies the device IPAs and universal Mac packages. [Installation instructions](../apps/apple/INSTALL.md) are included in each download. Device tests are separate from assembly and package validation. Windows 10 runtime support needs device validation.
 
 Historical designs and completed feedback are available in Git history. They are not a second source of current implementation rules.
