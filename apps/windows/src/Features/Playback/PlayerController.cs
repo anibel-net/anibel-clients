@@ -101,10 +101,7 @@ public sealed class PlayerController(ICoreClient core) : IDisposable
         var volume = previous is { IsInitialized: true } ? previous.Volume : (double?)null;
         var muted = previous is { IsInitialized: true, IsMuted: true };
         var mode = previous?.Enhancement ?? UpscaleMode.Off;
-        StopEngine();
-        _cts.Dispose();
-        _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
+        var ct = BeginPlayback();
         var opened = await core.CallAsync<OpenPlaybackDto>(CoreCommand.PlaybackOpen, new
         {
             url,
@@ -245,6 +242,13 @@ public sealed class PlayerController(ICoreClient core) : IDisposable
     public void SetSubTrack(long id) => Controls?.SetSubTrack(id);
     public void Resize(uint width, uint height) => Controls?.Resize(width, height);
     public void InvalidateSurface() => Controls?.InvalidateSurface();
+    private CancellationToken BeginPlayback()
+    {
+        StopEngine();
+        _cts.Dispose();
+        _cts = new CancellationTokenSource();
+        return _cts.Token;
+    }
     private void StopEngine()
     {
         _cts.Cancel();
@@ -261,7 +265,7 @@ public sealed class PlayerController(ICoreClient core) : IDisposable
     }
     internal void AttachForTesting(IPlayerEngine engine, ulong sessionId)
     {
-        StopEngine();
+        BeginPlayback();
         _engine = engine;
         _sessionId = sessionId;
         _sequence = 0;
