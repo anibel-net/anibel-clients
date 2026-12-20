@@ -475,6 +475,10 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
         let reader_paintable=gtk::WidgetPaintable::new(Some(&reader));
         wait_for(||descendants(&reader).iter().any(|widget|widget.is::<adw::ComboRow>())).await;
         let menu=descendants(&reader).into_iter().filter_map(|widget|widget.downcast::<gtk::MenuButton>().ok()).find(|button|button.tooltip_text().as_deref()==Some("Reading options")).unwrap();
+        // A mapped button can still be outside the monitor during the page transition.
+        // Wait for the new reader page to finish sliding in before opening its popup.
+        wait_for(||reader.compute_bounds(&app.window).is_some_and(|rect|
+            rect.x() >= 0.0 && rect.x() + rect.width() <= app.window.width() as f32)).await;
         let popover=open_menu(&menu).await;
         let dropdown=descendants(&reader).into_iter().filter_map(|widget|widget.downcast::<adw::ComboRow>().ok()).find(|row|row.title()=="Reading mode").unwrap();
         let choices=open_combo(&dropdown).await;

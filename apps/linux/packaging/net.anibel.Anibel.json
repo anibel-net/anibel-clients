@@ -54,6 +54,7 @@
       "name": "libplacebo",
       "buildsystem": "meson",
       "config-opts": [
+        "--libdir=lib",
         "-Ddemos=false",
         "-Dtests=false",
         "-Dvulkan=disabled",
@@ -78,6 +79,7 @@
       "name": "mpv",
       "buildsystem": "meson",
       "config-opts": [
+        "--libdir=lib",
         "-Dgpl=false",
         "-Dcplayer=false",
         "-Dlibmpv=true",
