@@ -1,0 +1,4 @@
+module CAnibelCore {
+    header "anibel_core.h"
+    export *
+}

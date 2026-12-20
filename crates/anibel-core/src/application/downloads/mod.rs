@@ -24,6 +24,45 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Policy {
+    Disabled,
+    Foreground,
+    Desktop,
+}
+
+pub(super) const POLICY: Policy = if cfg!(target_os = "tvos") {
+    Policy::Disabled
+} else if cfg!(any(target_os = "android", target_os = "ios")) {
+    Policy::Foreground
+} else {
+    Policy::Desktop
+};
+
+impl Policy {
+    pub(super) fn formats(self) -> &'static [VideoFormat] {
+        match self {
+            Self::Disabled => &[],
+            Self::Foreground => &[VideoFormat::Source],
+            Self::Desktop => &[VideoFormat::Source, VideoFormat::Mkv],
+        }
+    }
+
+    fn validate(self, kind: Kind, format: VideoFormat) -> Result<()> {
+        if self == Self::Disabled {
+            return Err(AnibelError::BadArgs(
+                "Downloads are not supported on this host".into(),
+            ));
+        }
+        if kind == Kind::Video && !self.formats().contains(&format) {
+            return Err(AnibelError::BadArgs(
+                "MKV downloads are not supported on this host".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 struct Work {
     cancel: CancellationToken,
     task: AsyncMutex<Option<tokio::task::JoinHandle<()>>>,
@@ -59,7 +98,12 @@ impl Downloads {
                 return Err(AnibelError::Internal("duplicate download id".into()));
             }
             if r.status.active() {
-                r.status = Status::Queued;
+                if let Err(error) = POLICY.validate(r.kind, r.request.video_format) {
+                    r.status = Status::Failed;
+                    r.error = Some(error.to_string());
+                } else {
+                    r.status = Status::Queued;
+                }
             }
             for path in r.assets.all() {
                 if !Path::new(path).starts_with(Self::folder(&r.id)) {
@@ -79,11 +123,16 @@ impl Downloads {
             work: Mutex::new(HashMap::new()),
             operations: AsyncMutex::new(()),
             worker: Semaphore::new(1),
-            execution_enabled: Mutex::new(!cfg!(target_os = "android")),
+            execution_enabled: Mutex::new(POLICY == Policy::Desktop),
         })
     }
     /// The host grants execution time. Suspension drains transfers and preserves queued work.
     pub async fn set_execution(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        if enabled && POLICY == Policy::Disabled {
+            return Err(AnibelError::BadArgs(
+                "Downloads are not supported on this host".into(),
+            ));
+        }
         let _op = self.operations.lock().await;
         *self.execution_enabled.lock().unwrap() = enabled;
         let ids: Vec<_> = self
@@ -230,14 +279,7 @@ impl Downloads {
         Ok(identity)
     }
     pub async fn enqueue(self: &Arc<Self>, kind: Kind, request: Request) -> Result<Value> {
-        if cfg!(target_os = "android")
-            && kind == Kind::Video
-            && request.video_format == VideoFormat::Mkv
-        {
-            return Err(AnibelError::BadArgs(
-                "MKV downloads are not supported on this host".into(),
-            ));
-        }
+        POLICY.validate(kind, request.video_format)?;
         let identity = Self::identity(kind, &request)?;
         let _op = self.operations.lock().await;
         let id = digest(&identity);
@@ -350,8 +392,11 @@ impl Downloads {
             .map_err(|_| AnibelError::BadArgs("invalid download action".into()))?;
         let _op = self.operations.lock().await;
         let old = self.record(id)?;
-        if action == Change::Retry && (old.status.active() || self.available(&old)) {
-            return Ok(self.snapshot(&old));
+        if action == Change::Retry {
+            POLICY.validate(old.kind, old.request.video_format)?;
+            if old.status.active() || self.available(&old) {
+                return Ok(self.snapshot(&old));
+            }
         }
         self.stop(id).await?;
         if action == Change::Delete || action == Change::Retry {

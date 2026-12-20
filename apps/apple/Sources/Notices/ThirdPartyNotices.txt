@@ -1,0 +1,22 @@
+Anibel Apple client
+
+Subtitle libraries are supplied by mpvkit/libass-build release 0.17.5,
+source revision e08eb5bb3be5137e845f781dc9477d1843f23261.
+The download script verifies the upstream SHA-256 values.
+Build recipe: https://github.com/mpvkit/libass-build/tree/e08eb5bb3be5137e845f781dc9477d1843f23261
+
+libass 0.17.5: ISC license. See License-libass.txt.
+libunibreak 6.1: zlib-style license. See License-libunibreak.txt.
+FreeType 2.14.3: used under the FreeType License. See License-freetype.txt.
+Portions of this software are copyright (c) 2026 The FreeType Project
+(www.freetype.org). All rights reserved.
+FriBidi 1.0.16: GNU LGPL 2.1 or later. See License-fribidi.txt.
+HarfBuzz 14.2.0: MIT-style licenses. See License-harfbuzz.txt.
+
+The app links these libraries statically. The Apple build scripts and app source
+permit rebuilding and relinking with modified library versions. Public binary
+releases must also provide the corresponding library source and build material
+required by their licenses. The repository MIT license does not replace them.
+
+The Rust core also uses dependencies listed in Cargo.lock. Their license texts
+must accompany public binary releases. No Apple release has been published.

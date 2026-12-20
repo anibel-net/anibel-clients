@@ -258,9 +258,24 @@ impl Application {
             Command::SelectTracks => presentation_data::tracks(args),
             Command::VideoQualities => presentation_data::video_qualities(args),
             Command::MediaKind => arg(args, "mediaType").and_then(presentation_data::media_kind),
-            Command::Capabilities => Ok(
-                json!({"protocolVersion":2,"features":["downloads","playback","reader","session","cancellation","searchHistory","downloadExecution"],"downloadFormats": if cfg!(target_os="android") { vec!["source"] } else { vec!["source","mkv"] }}),
-            ),
+            Command::Capabilities => {
+                let formats = downloads::POLICY.formats();
+                let mut features = vec![
+                    "playback",
+                    "reader",
+                    "session",
+                    "cancellation",
+                    "searchHistory",
+                ];
+                if !formats.is_empty() {
+                    features.extend(["downloads", "downloadExecution"]);
+                }
+                Ok(json!({
+                    "protocolVersion": 2,
+                    "features": features,
+                    "downloadFormats": formats,
+                }))
+            }
             Command::Session => Ok(json!(*self.session.lock().unwrap())),
             Command::DownloadsSuspend => self
                 .downloads

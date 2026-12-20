@@ -1,0 +1,36 @@
+name: Apple
+on:
+  pull_request:
+    paths: ["apps/apple/**", "crates/**", "Cargo.*", "rust-toolchain.toml", "scripts/*apple*", ".github/workflows/apple.yml"]
+  push:
+    branches: [main]
+    paths: ["apps/apple/**", "crates/**", "Cargo.*", "rust-toolchain.toml", "scripts/*apple*", ".github/workflows/apple.yml"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-tvos,aarch64-apple-tvos-sim
+      - name: Rust checks
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Prepare subtitles and local media
+        run: |
+          bash scripts/apple.sh prepare
+          xcrun swift scripts/create-apple-playback-fixture.swift
+      - name: Native tests and platform builds
+        run: |
+          python3 scripts/apple-fixtures.py &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid"' EXIT
+          ANIBEL_FIXTURE_SERVER=1 TEST_RUNNER_ANIBEL_FIXTURE_SERVER=1 bash scripts/apple.sh test
+          for sdk in 'iOS Simulator' 'tvOS Simulator' 'iOS' 'tvOS'; do
+            xcodebuild -project apps/apple/Anibel.xcodeproj -scheme Anibel -destination "generic/platform=$sdk" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+          done

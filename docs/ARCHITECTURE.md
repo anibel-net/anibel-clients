@@ -1,11 +1,11 @@
 # Architecture
 
-Rust owns shared application policy. Windows and Android own native presentation and OS integration.
+Rust owns shared application policy. Windows, Android and Apple own native presentation and OS integration.
 
 ## Dependencies
 
 ```text
-Windows / Android -> anibel-core (application + protocol + ABI)
+Windows / Android / Apple -> anibel-core (application + protocol + ABI)
                        -> anibel-api -> anibel-domain
                        -> anibel-player -> anibel-domain
 ```
@@ -26,6 +26,8 @@ All Rust packages are in `crates/`. `anibel-core` exports `anibel_core` through 
 | Android Application | Process-lifetime core and platform services |
 | AndroidPlaybackSession | One native player, subtitle renderer and ordered core session |
 | Android DownloadService | Background execution permission; resume and drain Rust workers |
+| Apple AppModel | Core startup, Keychain access and one active playback session |
+| Apple PlayerSession | AVPlayer, audio, styled subtitles and ordered playback reports |
 | Native feature state | Requested selections, loading/error display and navigation |
 
 Use modules and feature folders before adding build units. Keep one mutable owner per resource. Derive display state; persist only facts needed after restart. Mutually exclusive command and job states use enums. Shared behavior belongs in Rust; focus, layout, media surfaces and system lifecycle stay native.
@@ -39,7 +41,9 @@ The gate around cached reads and mutations prevents stale requests from restorin
 - [Windows release process](../apps/windows/RELEASING.md)
 - [Android ownership](../apps/android/ARCHITECTURE.md)
 - [Android build and device checks](../apps/android/README.md)
+- [Apple build, install and checks](../apps/apple/README.md)
+- [Apple design and distribution research](../apps/apple/ARCHITECTURE.md)
 
-CI checks all Rust packages, Windows native playback and release update packages, and Android build, lint, JVM contracts and local emulator playback. Device tests are separate from assembly and package validation. Windows 10 runtime support needs device validation; an SDK minimum is not proof.
+CI checks all Rust packages, Windows native playback and release update packages, Android build, lint, JVM contracts and local emulator playback. The Apple workflow runs Mac tests and builds the iOS and tvOS targets. Device tests are separate from assembly and package validation. Windows 10 runtime support needs device validation.
 
 Historical designs and completed feedback are available in Git history. They are not a second source of current implementation rules.

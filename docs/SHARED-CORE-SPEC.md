@@ -1,12 +1,12 @@
 # Shared application core
 
-Status: shared by Windows and Android. Protocol: 2. Updated: 2026-09-20.
+Status: shared by Windows, Android and Apple. Protocol: 2. Updated: 2026-12-20.
 
 ## Purpose and scope
 
-Rust is the source of truth for shared application behavior. Windows and Android
-are native UI and OS adapters. Future Swift clients must use the same application
-commands; Apple clients are not implemented here.
+Rust is the source of truth for shared application behavior. Windows, Android
+and Apple are native UI and OS adapters. Swift uses the same application commands
+through the canonical C header in `crates/anibel-core/include`.
 
 This is a new project. The app and core ship together. There is no import of old
 Windows cache, download, resume, or credential files, and no compatibility layer
@@ -21,7 +21,7 @@ for the old native policy services. Old files are not deleted automatically.
 | Profiles and comments | Profile ownership, image validation and upload, profile updates, comment API and nested reply data | Image picker, edit draft, public profile navigation, reply target and tree layout |
 | User changes | Favorite, mark and watched commands; cache invalidation | Requested selection and result display |
 | Downloads | Queue, workers, retry/cancel/delete, asset manifests, local library and export | UI projection, folder picker, OS file access and execution time |
-| Playback | Source choice, subtitle/font assets, default tracks, resume and history | Windows MediaPlayer/WebView2 or Android Media3, libass, surfaces, controls, audio focus and PiP |
+| Playback | Source choice, subtitle/font assets, default tracks, resume and history | Windows MediaPlayer/WebView2, Android Media3 or Apple AVPlayer, libass, surfaces, controls, audio routing and supported PiP modes |
 | Reader | Online/offline page choice, previous/next chapter choice and history | Images, reading layout, page/scroll position, zoom and window controls |
 | Storage | Data formats, bounds, atomic writes and asset cleanup | Private writable directory; DPAPI/Keychain/Android credential store |
 
@@ -75,11 +75,15 @@ that is removed when their owners are dropped; the response cache stays in memor
 Invalid durable data causes init to fail with handle `-1`.
 
 At startup, call `capabilities` and require `protocolVersion: 2`. Its feature list
-includes downloads, playback, reader, session, cancellation and searchHistory.
+includes playback, reader, session, cancellation and searchHistory. Hosts that
+allow downloads also report downloads and downloadExecution.
 The Windows app restores protected credentials before starting state polling.
-Capabilities also include supported `downloadFormats`. Android starts downloads
-suspended; its foreground service grants execution time, then drains workers on
-stop. The desktop queue starts automatically. MKV downloads are not exposed on Android.
+Capabilities also include supported `downloadFormats`. Android and iOS start
+downloads suspended. Android's foreground service grants execution time, then
+drains workers on stop. The desktop queue starts automatically. Android and iOS
+exclude MKV. tvOS reports no download formats and rejects enqueue, retry and
+resume. Unsupported active jobs become failed on restore. The initial Apple
+UI does not expose downloads.
 
 ```json
 {"id":17,"op":"media","args":{"slug":"example","mediaType":"anime"},"cache":"reload"}
@@ -261,6 +265,8 @@ sorts available qualities, and validates the requested ID. Windows uses native
 MediaPlayer first, with FFmpegInteropX software decoding for unsupported video.
 Quality replacement preserves position, pause, audio and subtitles. One engine
 and the same controls serve the main player and PiP. Android uses Media3 and libass.
+Apple uses AVPlayer with libass for local subtitles. iOS also exposes AirPlay
+for video and audio. The native tvOS app draws styled subtitles on the TV.
 
 Core playback selects a valid local episode before resolving an online source.
 An explicit download ID must identify a complete playable download. Rust prepares

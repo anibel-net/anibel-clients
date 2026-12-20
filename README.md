@@ -2,7 +2,7 @@
 
 Натыўныя праграмы для [anibel.net](https://anibel.net): анімэ, мангі, кіно, гульняў і кніг. Агульнае ядро на Rust забяспечвае працу з GraphQL API сайта, а кожная праграма выкарыстоўвае ўласны інтэрфейс сваёй платформы.
 
-Праект актыўна распрацоўваецца. Windows і Android ужо маюць працоўныя праграмы; iOS і macOS пакуль не рэалізаваныя.
+Праект актыўна распрацоўваецца. Windows і Android маюць працоўныя праграмы. Першы кліент Apple на SwiftUI падтрымлівае iPhone, Apple TV і Mac. Яго магчымасці і абмежаванні апісаныя ў [дакументацыі Apple](apps/apple/README.md).
 
 ## Магчымасці
 
@@ -39,6 +39,7 @@ Android мае інтэрфейсы для тэлефонаў, планшэта�
 | `crates/anibel-player/` | Атрыманне відэакрыніц і звестак пра дарожкі |
 | `apps/windows/` | Праграма для Windows на WinUI 3 і .NET 10 |
 | `apps/android/` | Праграма для Android на Kotlin і Jetpack Compose |
+| `apps/apple/` | Агульны праект SwiftUI для iPhone, Apple TV і Mac |
 | `scripts/` | Падрыхтоўка залежнасцей, зборка і ўпакоўка |
 | `tools/` | Сродкі праверкі інтэрфейсу, прайгравання і абнаўленняў |
 | `docs/` | Тэхнічная дакументацыя |
@@ -124,6 +125,7 @@ cargo test -p anibel-core --test live -- --ignored
 - [Размеркаванне адказнасці ў Windows](apps/windows/ARCHITECTURE.md).
 - [Выпускі і абнаўленні Windows](apps/windows/RELEASING.md).
 - [Зборка і праверкі Android](apps/android/README.md).
+- [Зборка, усталяванне і праверкі Apple](apps/apple/README.md).
 
 ## Ліцэнзія
 

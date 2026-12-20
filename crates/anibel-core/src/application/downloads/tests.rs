@@ -1,5 +1,29 @@
 use super::*;
 use httpmock::prelude::*;
+
+#[test]
+fn download_formats_match_host_permissions() {
+    for (policy, formats) in [
+        (Policy::Disabled, json!([])),
+        (Policy::Foreground, json!(["source"])),
+        (Policy::Desktop, json!(["source", "mkv"])),
+    ] {
+        assert_eq!(json!(policy.formats()), formats);
+        for format in [VideoFormat::Source, VideoFormat::Mkv] {
+            assert_eq!(
+                policy.validate(Kind::Video, format).is_ok(),
+                formats.as_array().unwrap().contains(&json!(format))
+            );
+        }
+        for kind in [Kind::Audio, Kind::Manga, Kind::File] {
+            assert_eq!(
+                policy.validate(kind, VideoFormat::Source).is_ok(),
+                policy != Policy::Disabled
+            );
+        }
+    }
+}
+
 fn setup(server: &MockServer) -> Arc<Downloads> {
     Arc::new(
         Downloads::new(
