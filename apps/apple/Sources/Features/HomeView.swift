@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 
 struct HomeView: View {
@@ -53,11 +54,7 @@ struct HomeView: View {
     }
 
     private func heroHeight(_ width: CGFloat) -> CGFloat {
-        #if os(macOS)
-        min(540, max(360, width * 0.55))
-        #else
         width < 600 ? min(660, max(480, width * 1.35)) : 480
-        #endif
     }
     #endif
 }
@@ -66,11 +63,7 @@ struct HomeView: View {
 private struct HomeShelf: View {
     let kind: UpdateKind
     let state: LoadState<MediaPage>
-    #if os(macOS)
-    private let cardWidth: CGFloat = 166
-    #else
     private let cardWidth: CGFloat = 132
-    #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink {
@@ -159,4 +152,5 @@ private struct FeaturedPage: View {
         }.clipped()
     }
 }
+#endif
 #endif

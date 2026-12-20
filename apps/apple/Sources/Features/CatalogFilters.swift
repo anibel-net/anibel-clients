@@ -63,6 +63,16 @@ extension MediaDetail {
     }
 }
 
+extension Dictionary where Key == CatalogFilter, Value == Set<String> {
+    mutating func toggle(_ value: String, for key: CatalogFilter) {
+        var choices = self[key] ?? []
+        if choices.contains(value) { choices.remove(value) }
+        else if key.single { choices = [value] }
+        else { choices.insert(value) }
+        self[key] = choices.isEmpty ? nil : choices
+    }
+}
+
 struct CatalogFiltersSheet: View {
     let kind: CatalogKind
     @Binding var selection: [CatalogFilter: Set<String>]
@@ -75,14 +85,16 @@ struct CatalogFiltersSheet: View {
             case .loading: ProgressView("Загрузка фільтраў…")
             case .failed(let message): FailureView(message: message) { Task { await load() } }
             case .ready(let data):
-                #if os(tvOS)
+                #if os(macOS)
+                MacFilters(kind: kind, data: data, selection: $selection)
+                #elseif os(tvOS)
                 TVCatalogFilters(kind: kind, data: data, selection: $selection)
                 #else
                 List { CatalogFilterLinks(keys: CatalogFilter.allCases, kind: kind, data: data, selection: $selection) }
                 #endif
             }
         }
-        #if !os(tvOS)
+        #if os(iOS)
         .navigationTitle("Фільтры").inlinePageTitle().softScrollEdges()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Скінуць") { selection = [:] }.disabled(selection.isEmpty).accessibilityIdentifier("filters-clear") }
@@ -90,9 +102,6 @@ struct CatalogFiltersSheet: View {
         }
         #endif
         .task(id: kind) { await load() }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 480)
-        #endif
     }
     private func load() async {
         guard let core = model.core else { return }
@@ -106,6 +115,7 @@ struct CatalogFiltersSheet: View {
     }
 }
 
+#if !os(macOS)
 struct CatalogFilterLinks: View {
     let keys: [CatalogFilter]
     let kind: CatalogKind
@@ -172,14 +182,11 @@ struct CatalogOptionRows: View {
         ForEach(values, id: \.self) { value in
             let selected = selection[key]?.contains(value) == true
             Button {
-                var choices = selection[key] ?? []
-                if selected { choices.remove(value) }
-                else if key.single { choices = [value] }
-                else { choices.insert(value) }
-                selection[key] = choices.isEmpty ? nil : choices
+                selection.toggle(value, for: key)
             } label: {
                 HStack { Text(metadataLabel(value)); Spacer(); if selected { Image(systemName: "checkmark") } }
             }.accessibilityValue(selected ? "Выбрана" : "Не выбрана").accessibilityIdentifier("filter-option-" + key.rawValue + "-" + value)
         }
     }
 }
+#endif

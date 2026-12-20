@@ -7,18 +7,16 @@ struct AnibelApp: App {
     @State private var model = AppModel()
     @AppStorage("appearance") private var appearance = AppAppearance.system
     var body: some Scene {
+        #if os(macOS)
+        MacScenes(model: model, appearance: appearance)
+        #else
         WindowGroup {
             AppRoot()
                 .environment(model)
                 .softScrollEdges()
                 .preferredColorScheme(appearance.colorScheme)
                 .task { await model.start() }
-                #if os(macOS)
-                .frame(minWidth: 760, minHeight: 600)
-                #endif
         }
-        #if os(macOS)
-        .defaultSize(width: 1080, height: 760)
         #endif
     }
 }
@@ -112,6 +110,10 @@ final class AppModel {
     }
 
     func openPlayer(for detail: MediaDetail, episode: Episode?) async throws {
+        #if os(macOS)
+        // The browser remains usable while the separate player window is open.
+        if let current = destination { await dismissPlayer(current) }
+        #endif
         guard let core, case .idle = playback else { return }
         let opening = Task { @MainActor in
             try Task.checkCancellation()
@@ -159,6 +161,7 @@ final class AppModel {
     }
 }
 
+#if !os(macOS)
 enum AppPage: String, CaseIterable, Identifiable {
     case home, catalog, search, library, settings
     var id: String { rawValue }
@@ -172,9 +175,7 @@ enum AppPage: String, CaseIterable, Identifiable {
 
 struct AppRoot: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-    @State private var selection: AppPage? = .home
-    #elseif os(iOS)
+    #if os(iOS)
     @State private var showSettings = false
     #elseif os(tvOS)
     @State private var topShelf: TVTitleLink?
@@ -186,13 +187,7 @@ struct AppRoot: View {
             case .failed(let message):
                 FailureView(message: message) { model.startup = .idle; Task { await model.start() } }
             case .ready:
-                #if os(macOS)
-                NavigationSplitView {
-                    List(AppPage.allCases, selection: $selection) { page in
-                        Label(page.label, systemImage: page.symbol).tag(page)
-                    }.navigationTitle(AnibelApp.displayName).navigationSplitViewColumnWidth(min: 180, ideal: 210)
-                } detail: { page(selection ?? .home) }
-                #elseif os(tvOS)
+                #if os(tvOS)
                 TVNavigation(topShelf: $topShelf, content: page)
                 #else
                 TabView {
@@ -214,11 +209,7 @@ struct AppRoot: View {
         #elseif os(iOS)
         .sheet(isPresented: $showSettings) { NavigationStack { SettingsView().toolbar { ToolbarItem(placement: .primaryAction) { Button("Закрыць", systemImage: "xmark") { showSettings = false } } } }.softScrollEdges() }
         #endif
-        #if os(macOS)
-        .sheet(item: playerSelection) { target in playerView(target).softScrollEdges() }
-        #else
         .fullScreenCover(item: playerSelection, content: playerView)
-        #endif
     }
 
     @ViewBuilder private func playerView(_ target: PlayerDestination) -> some View {
@@ -273,3 +264,4 @@ struct AppRoot: View {
         }
     }
 }
+#endif

@@ -118,12 +118,12 @@ struct PlayerControls: View {
                 }
             }
             HStack(spacing: 10) {
-                Text(time(position)).frame(minWidth: 44)
+                Text(PlayerSession.time(position)).frame(minWidth: 44)
                 Slider(value: Binding(get: { position }, set: { scrub = $0 }), in: 0...max(1, duration)) { editing in
                     interactionChanged(editing)
                     if !editing, let scrub { session.seek(to: scrub); self.scrub = nil }
                 }.disabled(duration == 0).accessibilityLabel("Пазіцыя прагляду").accessibilityIdentifier("player-timeline")
-                Text("−" + time(max(0, duration - position))).frame(minWidth: 50)
+                Text("−" + PlayerSession.time(max(0, duration - position))).frame(minWidth: 50)
             }.font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.9))
             HStack {
                 Button { showInformation = true } label: {
@@ -168,13 +168,6 @@ struct PlayerControls: View {
             }
             PlaybackMenus(session: session)
         }.labelStyle(.iconOnly).font(.title3).padding(.horizontal, 6).playbackGlass(in: .capsule)
-    }
-    private func time(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return "0:00" }
-        let value = Int(seconds)
-        let seconds = String(format: "%02d", value % 60)
-        if value >= 3600 { return String(value / 3600) + ":" + String(format: "%02d", (value / 60) % 60) + ":" + seconds }
-        return String(value / 60) + ":" + seconds
     }
 }
 

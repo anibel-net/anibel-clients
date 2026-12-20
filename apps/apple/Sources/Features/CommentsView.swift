@@ -33,6 +33,7 @@ struct RatingMenu: View {
     }
 }
 
+#if !os(macOS)
 struct DiscussionLink: View {
     @Environment(AppModel.self) private var model
     let detail: MediaDetail
@@ -198,10 +199,9 @@ private struct CommentEditor: View {
         .padding(28)
         #if os(tvOS)
         .frame(width: 1060)
-        #elseif os(macOS)
-        .frame(width: 520)
         #else
         .presentationDetents([.medium, .large])
         #endif
     }
 }
+#endif

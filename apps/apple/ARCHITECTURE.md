@@ -91,6 +91,7 @@ apps/apple/
     App/                    app startup and platform navigation
     Core/                   typed Swift binding and request lifetime
     Features/               shared feature models and screen entry points
+    macOS/                  Mac library, settings, reader and video window
     tvOS/                   TV layouts, remote focus, sign-in and navigation
     Platform/               credentials and system adapters
     UI/                     shared controls and Belarusian strings
@@ -136,11 +137,17 @@ title. A new link replaces the previous detail stack. Back returns to the app.
 
 ## Native screen structure
 
-The Rust core owns application rules. `HomeFeed`, `BrowseModel`, `DetailModel`
-and `SettingsModel` own the shared Swift requests and screen state. Each
-screen keeps its navigation and focus state on the platform that uses it.
-iPhone uses tabs and Mac uses a split view. The TV layouts live in
-`Sources/tvOS`. They use the same core client and player session.
+The Rust core owns application rules. `HomeFeed`, `BrowseModel`, `SearchModel`,
+`DetailModel`, `CommentsModel` and `SettingsModel` share requests and data.
+Each platform owns its navigation and controls. The phone uses tabs. TV
+layouts and remote focus live in `Sources/tvOS`.
+
+The Mac uses a library window, a native Settings scene and a separate
+resizable player. `Sources/macOS` contains the sidebar, toolbar search, filter
+inspector, poster shelves, title tabs, comments editor and reader. Settings
+and the sidebar open the same sign-in sheet. The library stays available
+during playback. Starting another episode closes the previous core session
+before the new one opens. Closing a stale window cannot stop the current player.
 
 On tvOS 18 and later, SwiftUI's
 [`sidebarAdaptable`](https://developer.apple.com/documentation/swiftui/tabviewstyle/sidebaradaptable)
@@ -152,10 +159,11 @@ and episode lists create cells as they come into view.
 
 - Home uses the real `slider` feed, with paging dots and internal title links.
   Wide artwork fills the feature area, with a fade behind the title and action.
-- Home starts with six cards per SUB, DUB, CINEMA, MANGA and GAMES row. On TV,
-  the headings are text. Focus near the end of a row requests the next page
-  through `updatesPage`. An additional row combines all updates. On iPhone and
-  Mac, a heading opens the full paged grid.
+- Home starts with six cards on iPhone and TV and twelve on Mac per SUB,
+  DUB, CINEMA, MANGA and GAMES row. TV uses text headings. Focus near the
+  end of a row requests the next page through `updatesPage`. An additional row
+  combines all updates. On iPhone a heading opens the paged grid. Mac has
+  a separate link and arrow controls for each shelf.
 - A row with a single category shows the update time on the poster. One clock
   per visible row updates the labels each minute. The site and app use Minsk
   dates. Mixed rows and catalog cards use accessible icons for the media type
@@ -182,12 +190,14 @@ and episode lists create cells as they come into view.
   average and the user's score are separate.
 - Search uses real genre filters and artwork from the trending feed. A tile
   opens the shared filtered catalog. Missing artwork uses a native placeholder.
-- On iPhone and Mac, catalog types use a segmented control. A filter sheet exposes format, year,
-  genre, studio, sub/dub, status, country and translation staff. Choices use the
+- On iPhone a segmented control switches catalog type. Filters open in a sheet.
+  Mac uses the sidebar for types and an inspector for filters. A selected
+  value can be removed directly above the grid. Both show format, year, genre,
+  studio, sub/dub, status, country and translation staff. Choices use the
   existing `filters` response, with the same type-specific controls as Android.
   `mediaList` receives the selected values; years stay integers, status is a
   string, and country is a single-item array as required by the Rust mapper.
-  Changing type keeps genres and clears other selections.
+  Switching type inside a catalog keeps genres and clears other selections.
 - Apple TV uses a category menu and a filter button above a five-column grid.
   Focus moves to the first poster when a new result set arrives. Returning
   from a title preserves the grid and selected poster. Search uses the TV
@@ -319,9 +329,10 @@ Do not commit the static archives, XCFramework or app binaries.
 ## Playback and platform limits
 
 Use AVFoundation with `AVPlayerViewController` on iOS/tvOS and `AVPlayerView` on
-Mac. iPhone uses the requested full screen SwiftUI controls and disables the
-AVKit controls, so only one control layer is active. TV and Mac retain AVKit
-controls. Apple supports file playback and HLS through AVPlayer.
+Mac. iPhone and Mac each use their own controls and disable AVKit controls.
+The Mac window handles keys only when it has focus. It can enter full screen
+while retaining the same session, track selections and ASS overlay. TV uses
+AVKit controls. AVPlayer supports file playback and HLS.
 Request HLS from the current core with `preferDash: false`.
 [Apple: AVPlayer](https://developer.apple.com/documentation/avfoundation/avplayer)
 

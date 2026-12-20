@@ -1,3 +1,4 @@
+#if !os(macOS)
 import SwiftUI
 
 struct BrowseView: View {
@@ -112,3 +113,4 @@ struct BrowseFooter: View {
         }
     }
 }
+#endif

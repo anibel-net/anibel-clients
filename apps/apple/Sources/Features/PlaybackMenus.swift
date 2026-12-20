@@ -1,4 +1,4 @@
-#if !os(tvOS)
+#if os(iOS)
 import SwiftUI
 import AVFoundation
 
@@ -36,9 +36,7 @@ struct PlaybackMenus: View {
 
     private func label(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol)
-            #if os(iOS)
             .frame(width: 44, height: 44)
-            #endif
     }
 }
 #endif

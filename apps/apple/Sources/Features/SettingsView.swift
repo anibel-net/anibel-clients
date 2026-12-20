@@ -1,6 +1,6 @@
 import SwiftUI
 
-#if !os(tvOS)
+#if os(iOS)
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("appearance") private var appearance = AppAppearance.system

@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 import AVFoundation
 import CAnibelCore
 @testable import Anibel
@@ -423,6 +424,64 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
             await core.close()
             throw error
         }
+    }
+
+    @MainActor func testMacWindowReplacesAnEpisodeAndClosesItsSession() async throws {
+        guard ProcessInfo.processInfo.environment["ANIBEL_FIXTURE_SERVER"] == "1" else { throw XCTSkip("Start the local fixture server") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = "http://127.0.0.1:8774"
+        let core = try await CoreClient.open(directory: directory, baseURL: server + "/graphql", videoBaseURL: server)
+        let model = AppModel()
+        model.startup = .ready(core)
+        let controller = MacPlaybackWindow()
+        defer { controller.window?.close() }
+        let title: MediaDetail = try await core.call(.media, ["slug": .string("fixture-0"), "mediaType": .string("anime")])
+        try await model.openPlayer(for: title, episode: nil)
+        controller.showDestination(of: model)
+        let first = try XCTUnwrap(model.player)
+        let window = try XCTUnwrap(controller.window as? MacVideoWindow)
+        XCTAssertTrue(window.session === first)
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        XCTAssertTrue(window.collectionBehavior.contains(.fullScreenPrimary))
+        func key(_ text: String, _ code: UInt16, flags: NSEvent.ModifierFlags = []) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return window.handlePlaybackKey(event)
+        }
+        XCTAssertFalse(try key("m", 46, flags: .command))
+        XCTAssertTrue(try key("m", 46))
+        XCTAssertTrue(first.player.isMuted)
+        XCTAssertTrue(try key("\u{f701}", 125))
+        XCTAssertFalse(first.player.isMuted)
+        XCTAssertEqual(first.player.volume, 0.95, accuracy: 0.001)
+        XCTAssertTrue(try key("\u{f700}", 126))
+        XCTAssertEqual(first.player.volume, 1)
+        XCTAssertTrue(try key(" ", 49))
+        XCTAssertEqual(first.player.timeControlStatus, .paused)
+        try await model.openPlayer(for: title, episode: nil)
+        controller.showDestination(of: model)
+        let second = try XCTUnwrap(model.player)
+        XCTAssertTrue(first.phase == .closed)
+        XCTAssertFalse(second === first)
+        XCTAssertFalse(window.isVisible)
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
+        XCTAssertTrue(model.player === second)
+        controller.window?.close()
+        for _ in 0..<100 where model.player != nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(model.player)
+        XCTAssertNil(controller.window)
+        await core.close()
+    }
+
+    @MainActor func testPlayerTimeLabels() {
+        XCTAssertEqual(PlayerSession.time(.nan), "0:00")
+        XCTAssertEqual(PlayerSession.time(.infinity), "0:00")
+        XCTAssertEqual(PlayerSession.time(Double(Int.max)), "0:00")
+        XCTAssertEqual(PlayerSession.time(-0.001), "0:00")
+        XCTAssertEqual(PlayerSession.time(68.9), "1:08")
+        XCTAssertEqual(PlayerSession.time(3661.7), "1:01:01")
     }
 
     @MainActor func testNativePlaybackDecodesLocalFixture() async throws {

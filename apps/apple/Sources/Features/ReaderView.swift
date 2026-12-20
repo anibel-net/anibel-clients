@@ -19,6 +19,8 @@ struct ReaderView: View {
             case .ready(let page):
                 #if os(tvOS)
                 TVReaderView(page: page) { number = $0 }
+                #elseif os(macOS)
+                MacReaderView(page: page) { number = $0 }
                 #else
                 ScrollViewReader { proxy in
                     ScrollView {

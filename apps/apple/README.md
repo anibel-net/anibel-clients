@@ -28,6 +28,29 @@ Downloads, profile editing, other web players, a native book reader, Picture
 in Picture and an automatic updater are still pending. Apple TV streams video and stores temporary data
 in Caches. The OS can remove local history.
 
+### Use the Mac app
+
+Select a catalog or collection in the sidebar. Use the toolbar to search,
+refresh or open filters. Click a selected filter above the grid to remove it.
+Press Command-Comma for Settings. Use the account button to sign in.
+
+A video opens in its own window. Keep browsing while it plays. Starting
+another episode saves the current position and replaces the video.
+
+| Player key | Action |
+| --- | --- |
+| Space | Pause or resume |
+| Left or Right | Seek 10 seconds |
+| Up or Down | Adjust the player volume |
+| M | Mute or unmute |
+| F or double-click | Enter or leave full screen |
+| Escape | Leave full screen or close the player |
+| Command-W | Close the active window |
+
+Move the pointer over the player to see the timeline, playback speed,
+audio, subtitles and available quality options. A Google Drive preview
+uses its own web controls.
+
 ### Watch on a TV
 
 On iPhone, tap the video to show the controls. Tap AirPlay next to the volume

@@ -2,6 +2,7 @@
 import SwiftUI
 import WebKit
 
+#if os(iOS)
 struct DrivePreviewView: View {
     let preview: DrivePreview
     @Environment(\.dismiss) private var dismiss
@@ -27,13 +28,11 @@ struct DrivePreviewView: View {
                 }
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 720, minHeight: 480)
-        #endif
     }
 }
+#endif
 
-private struct DriveWebView {
+struct DriveWebView {
     let url: URL
 
     @MainActor func makeView() -> WKWebView {

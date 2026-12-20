@@ -372,28 +372,31 @@ final class PlayerSession: Identifiable {
         try? await PlaybackAudioSession.activate(false)
         #endif
     }
+
+    static func time(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return "0:00" }
+        let value = Int(seconds)
+        let seconds = String(format: "%02d", value % 60)
+        if value >= 3600 { return String(value / 3600) + ":" + String(format: "%02d", (value / 60) % 60) + ":" + seconds }
+        return String(value / 60) + ":" + seconds
+    }
+
+    func updateOutputSize(_ size: CGSize, scale: CGFloat) {
+        let source = presentationSize
+        let aspect = source.height > 0 ? source.width / source.height : 16/9
+        let width = min(size.width, size.height * aspect)
+        let height = min(size.height, size.width / aspect)
+        let multiplier = min(scale, 4096 / max(1,max(width,height)))
+        outputSize = CGSize(width: width * multiplier, height: height * multiplier)
+    }
 }
 
+#if !os(macOS)
 struct PlayerScreen: View {
     let session: PlayerSession
     @Environment(AppModel.self) private var model
     @Environment(\.displayScale) private var scale
     var body: some View {
-        #if os(macOS)
-        VStack(spacing: 0) {
-            HStack {
-                Button("Закрыць", systemImage: "xmark", action: close).disabled(session.phase == .closed)
-                Spacer()
-                Text(session.title).font(.headline).lineLimit(1)
-                Spacer()
-                PlaybackMenus(session: session)
-            }.padding()
-            video
-        }
-        .overlay(alignment: .bottom) { errorMessage }
-        .frame(minWidth: 300, minHeight: 350)
-        .onDisappear(perform: close)
-        #else
         ZStack {
             video.background(.black).ignoresSafeArea()
             #if os(iOS)
@@ -410,22 +413,13 @@ struct PlayerScreen: View {
         .onExitCommand(perform: close)
         #endif
         .onDisappear(perform: close)
-        #endif
     }
 
     private var video: some View {
         GeometryReader { geometry in
             NativePlayer(session: session)
-                #if os(macOS)
-                .overlay {
-                    if let image = session.subtitleImage {
-                        Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
-                #endif
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { updateSize($0) }
-                .onChange(of: session.presentationSize) { _, _ in updateSize(geometry.size) }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { session.updateOutputSize($0, scale: scale) }
+                .onChange(of: session.presentationSize) { _, _ in session.updateOutputSize(geometry.size, scale: scale) }
         }
     }
 
@@ -438,31 +432,8 @@ struct PlayerScreen: View {
     private func close() {
         Task { await model.closePlayer(session) }
     }
-    private func updateSize(_ size: CGSize) {
-        let source = session.presentationSize
-        let aspect = source.height > 0 ? source.width / source.height : 16/9
-        let width = min(size.width, size.height * aspect)
-        let height = min(size.height, size.width / aspect)
-        let multiplier = min(scale, 4096 / max(1,max(width,height)))
-        session.outputSize = CGSize(width: width * multiplier, height: height * multiplier)
-    }
 }
 
-#if os(macOS)
-private struct NativePlayer: NSViewRepresentable {
-    let session: PlayerSession
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.player = session.player
-        view.controlsStyle = .floating
-        view.showsFullScreenToggleButton = false
-        return view
-    }
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== session.player { view.player = session.player }
-    }
-}
-#else
 private struct NativePlayer: UIViewControllerRepresentable {
     let session: PlayerSession
 

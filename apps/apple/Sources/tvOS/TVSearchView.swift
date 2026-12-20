@@ -21,7 +21,7 @@ struct TVSearchField: View {
 
 struct TVSearchView: View {
     let history: [String]
-    let discovery: LoadState<SearchView.Discovery>
+    let discovery: LoadState<SearchModel.Discovery>
     let submit: (String) -> Void
     let retry: () -> Void
 

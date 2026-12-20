@@ -132,7 +132,7 @@ struct PosterArtwork: View {
     }
 }
 
-#if !os(tvOS)
+#if os(iOS)
 struct TitleGrid: View {
     let cards: [MediaCard]
     var section: UpdateKind?
@@ -184,7 +184,7 @@ extension Color {
 }
 
 extension View {
-    #if !os(tvOS)
+    #if os(iOS)
     func primaryMediaAction() -> some View {
         self.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
             .tint(.primary).foregroundStyle(Color.appBackground)

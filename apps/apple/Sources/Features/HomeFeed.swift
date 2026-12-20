@@ -6,8 +6,8 @@ final class HomeFeed {
     private(set) var slides: LoadState<[FeaturedSlide]> = .loading
     let rows: [UpdateKind: BrowseModel]
 
-    init(kinds: [UpdateKind]) {
-        rows = Dictionary(uniqueKeysWithValues: kinds.map { ($0, BrowseModel(mode: .updates($0), limit: 6)) })
+    init(kinds: [UpdateKind], limit: Int64 = 6) {
+        rows = Dictionary(uniqueKeysWithValues: kinds.map { ($0, BrowseModel(mode: .updates($0), limit: limit)) })
     }
 
     func load(using model: AppModel, reload: Bool = false) async {

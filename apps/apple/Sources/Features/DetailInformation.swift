@@ -1,6 +1,6 @@
 import SwiftUI
 
-#if !os(tvOS)
+#if os(iOS)
 struct DetailInformation: View {
     let detail: MediaDetail
     let select: (LocalizationCredit) -> Void

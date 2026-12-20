@@ -17,6 +17,8 @@ struct DetailView: View {
                 Group {
                     #if os(tvOS)
                     TVDetailView(detail: detail, feature: feature)
+                    #elseif os(macOS)
+                    MacDetailView(detail: detail, feature: feature)
                     #else
                     DetailContent(detail: detail, feature: feature)
                     #endif
@@ -34,7 +36,7 @@ struct DetailView: View {
     }
 }
 
-#if !os(tvOS)
+#if os(iOS)
 private struct DetailContent: View {
     private enum Sheet: Identifiable {
         case information, account

@@ -5,7 +5,7 @@ struct EpisodeCard: View {
     let artwork: String?
     let busy: Bool
     var opening = false
-    #if !os(tvOS)
+    #if os(iOS)
     var compact = false
     #endif
     let play: () -> Void
@@ -15,6 +15,8 @@ struct EpisodeCard: View {
         Group {
             #if os(tvOS)
             TVEpisodeCard(episode: episode, preview: preview, play: play) { picture }
+            #elseif os(macOS)
+            MacEpisodeCard(episode: episode, preview: preview, play: play) { picture }
             #else
             Button(action: play) {
                 Group {
@@ -57,7 +59,7 @@ struct EpisodeCard: View {
             if opening { Rectangle().fill(.black.opacity(0.35)).overlay { ProgressView().tint(.white) } }
         }.clipped().accessibilityHidden(true)
     }
-    #if !os(tvOS)
+    #if os(iOS)
     private var information: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(episode.name.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
