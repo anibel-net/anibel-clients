@@ -1,16 +1,16 @@
 # Architecture
 
-Rust owns shared application policy. Windows, Android and Apple own native presentation and OS integration.
+Rust owns shared application policy. Windows, Android, Apple and Linux clients own native presentation and OS integration.
 
 ## Dependencies
 
 ```text
-Windows / Android / Apple -> anibel-core (application + protocol + ABI)
-                       -> anibel-api -> anibel-domain
-                       -> anibel-player -> anibel-domain
+Windows / Android / Apple / Linux -> anibel-core (application + protocol + ABI)
+                                 -> anibel-api -> anibel-domain
+                                 -> anibel-player -> anibel-domain
 ```
 
-All Rust packages are in `crates/`. `anibel-core` exports `anibel_core` through C ABI and JNI. Its package name, ABI and data directory do not depend on the source folder name. `anibel-player` resolves sources; native engines play them.
+Shared Rust packages are in `crates/`. The Linux Rust host is in `apps/linux` and calls the same async application request method used by the C ABI. `anibel-core` exports `anibel_core` through C ABI and JNI. Its package name, ABI and data directory do not depend on the source folder name. `anibel-player` resolves sources; native engines play them.
 
 ## Owners
 
@@ -28,6 +28,8 @@ All Rust packages are in `crates/`. `anibel-core` exports `anibel_core` through 
 | Android DownloadService | Background execution permission; resume and drain Rust workers |
 | Apple AppModel | Core startup, Keychain access and one active playback session |
 | Apple PlayerSession | AVPlayer, audio, styled subtitles and ordered playback reports |
+| Linux App / CoreClient | GTK navigation, session snapshots, protected credentials, runtime and request drain |
+| Linux Player | One libmpv software surface, native media clock and ordered core reports; MPRIS uses this player |
 | Native feature state | Requested selections, loading/error display and navigation |
 
 Use modules and feature folders before adding build units. Keep one mutable owner per resource. Derive display state; persist only facts needed after restart. Mutually exclusive command and job states use enums. Shared behavior belongs in Rust; focus, layout, media surfaces and system lifecycle stay native.
@@ -43,6 +45,9 @@ The gate around cached reads and mutations prevents stale requests from restorin
 - [Android build and device checks](../apps/android/README.md)
 - [Apple build, install and checks](../apps/apple/README.md)
 - [Apple design and distribution research](../apps/apple/ARCHITECTURE.md)
+- [Linux architecture plan](LINUX-ARCHITECTURE-PLAN.md)
+- [Linux build and local checks](../apps/linux/README.md)
+- [Linux Flatpak and releases](../apps/linux/RELEASING.md)
 
 CI checks all Rust packages, Windows native playback and release update packages, Android build, lint, JVM contracts and local emulator playback. The Apple workflow runs Mac tests and builds the iOS and tvOS targets. Device tests are separate from assembly and package validation. Windows 10 runtime support needs device validation.
 

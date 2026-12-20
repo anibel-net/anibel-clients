@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/net/anibel/Anibel">
+    <file preprocess="xml-stripblanks">window.ui</file>
+    <file>icons/scalable/actions/funnel-symbolic.svg</file>
+  </gresource>
+</gresources>

@@ -1,12 +1,12 @@
 # Shared application core
 
-Status: shared by Windows, Android and Apple. Protocol: 2. Updated: 2026-12-20.
+Windows, Android, Apple and Linux clients share protocol 2. Updated 2026-12-20.
 
 ## Purpose and scope
 
-Rust is the source of truth for shared application behavior. Windows, Android
-and Apple are native UI and OS adapters. Swift uses the same application commands
-through the canonical C header in `crates/anibel-core/include`.
+Rust owns shared application behavior. Each client provides native UI and OS
+integration. Swift uses the C header in `crates/anibel-core/include`. The Linux
+client calls the same application request method from Rust.
 
 This is a new project. The app and core ship together. There is no import of old
 Windows cache, download, resume, or credential files, and no compatibility layer
@@ -21,7 +21,7 @@ for the old native policy services. Old files are not deleted automatically.
 | Profiles and comments | Profile ownership, image validation and upload, profile updates, comment API and nested reply data | Image picker, edit draft, public profile navigation, reply target and tree layout |
 | User changes | Favorite, mark and watched commands; cache invalidation | Requested selection and result display |
 | Downloads | Queue, workers, retry/cancel/delete, asset manifests, local library and export | UI projection, folder picker, OS file access and execution time |
-| Playback | Source choice, subtitle/font assets, default tracks, resume and history | Windows MediaPlayer/WebView2, Android Media3 or Apple AVPlayer, libass, surfaces, controls, audio routing and supported PiP modes |
+| Playback | Source choice, subtitle/font assets, default tracks, resume and history | Windows MediaPlayer/WebView2, Android Media3, Apple AVPlayer or Linux libmpv, libass, surfaces, controls, audio routing and supported PiP modes |
 | Reader | Online/offline page choice, previous/next chapter choice and history | Images, reading layout, page/scroll position, zoom and window controls |
 | Storage | Data formats, bounds, atomic writes and asset cleanup | Private writable directory; DPAPI/Keychain/Android credential store |
 

@@ -28,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
 
 /// Host intent, not host policy. Rust decides freshness and retention.
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -95,6 +96,29 @@ impl Application {
             requests: Arc::new(RwLock::new(())),
             events: Mutex::new(VecDeque::new()),
         })
+    }
+
+    /// Shared cancellation boundary for Rust, C ABI and JNI hosts.
+    /// Keep the returned future alive until completion: cancelling the token
+    /// interrupts reads, but an accepted mutation must still finish.
+    pub async fn request(
+        self: &Arc<Self>,
+        op: &str,
+        args: &Value,
+        mode: CacheMode,
+        cancellation: &CancellationToken,
+    ) -> Result<Value> {
+        if cancellation.is_cancelled() {
+            return Err(AnibelError::Cancelled);
+        }
+        if must_complete(op) {
+            return self.call(op, args, mode).await;
+        }
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => Err(AnibelError::Cancelled),
+            result = self.call(op, args, mode) => result,
+        }
     }
 
     pub async fn call(self: &Arc<Self>, op: &str, args: &Value, mode: CacheMode) -> Result<Value> {

@@ -8,7 +8,7 @@ These rules apply to the whole repository. Read the nearest project AGENTS.md be
 - `crates/anibel-domain`: shared data models and errors.
 - `crates/anibel-api`: GraphQL requests and response mapping.
 - `crates/anibel-player`: video service and source resolution.
-- `apps/windows`, `apps/android`: native UI and OS integration.
+- `apps/windows`, `apps/android`, `apps/linux`: native UI and OS integration.
 - `scripts`, `tools`: build, release and validation support.
 
 ## Design review

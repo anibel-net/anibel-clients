@@ -5,6 +5,7 @@ members = [
     "crates/anibel-domain",
     "crates/anibel-api",
     "crates/anibel-player",
+    "apps/linux",
 ]
 
 [workspace.package]

@@ -1,0 +1,166 @@
+{
+  "app-id": "net.anibel.Anibel",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "51",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "anibel-linux",
+  "finish-args": [
+    "--share=ipc",
+    "--share=network",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--socket=pulseaudio",
+    "--device=dri",
+    "--talk-name=org.freedesktop.secrets",
+    "--own-name=org.mpris.MediaPlayer2.Anibel"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/anibel/cargo",
+      "RUSTUP_TOOLCHAIN": "stable"
+    }
+  },
+  "cleanup": [
+    "/include",
+    "/lib/pkgconfig",
+    "/lib/*.a",
+    "/lib/*.la",
+    "/share/man"
+  ],
+  "modules": [
+    {
+      "name": "libass",
+      "buildsystem": "autotools",
+      "config-opts": [
+        "--disable-static",
+        "--disable-test"
+      ],
+      "post-install": [
+        "install -Dm644 COPYING /app/share/licenses/anibel/libass/COPYING"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://github.com/libass/libass/releases/download/0.17.4/libass-0.17.4.tar.xz",
+          "sha256": "78f1179b838d025e9c26e8fef33f8092f65611444ffa1bfc0cfac6a33511a05a"
+        }
+      ]
+    },
+    {
+      "name": "libplacebo",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Ddemos=false",
+        "-Dtests=false",
+        "-Dvulkan=disabled",
+        "-Dopengl=disabled",
+        "-Dshaderc=disabled",
+        "-Dglslang=disabled",
+        "-Dlibdovi=disabled"
+      ],
+      "post-install": [
+        "mkdir -p /app/share/licenses/anibel/libplacebo",
+        "cp -a ../LICENSE /app/share/licenses/anibel/libplacebo/"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://github.com/haasn/libplacebo/archive/refs/tags/v7.351.0.tar.gz",
+          "sha256": "716954501d9b76e6906fddda66febc5886493d0673dd265ec1e6e52f4e5cd7c6"
+        }
+      ]
+    },
+    {
+      "name": "mpv",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Dgpl=false",
+        "-Dcplayer=false",
+        "-Dlibmpv=true",
+        "-Dbuild-date=false",
+        "-Dlua=disabled",
+        "-Djavascript=disabled",
+        "-Dmanpage-build=disabled",
+        "-Dvulkan=disabled",
+        "-Dgl=enabled",
+        "-Dplain-gl=enabled",
+        "-Dpulse=enabled"
+      ],
+      "post-install": [
+        "install -Dm644 ../Copyright /app/share/licenses/anibel/mpv/Copyright",
+        "install -Dm644 ../LICENSE.LGPL /app/share/licenses/anibel/mpv/LICENSE.LGPL"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.41.0",
+          "dest-filename": "mpv-0.41.0.tar.gz",
+          "sha256": "ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209"
+        }
+      ]
+    },
+    {
+      "name": "anibel",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --release --locked --offline -p anibel-linux --features linux-ui",
+        "install -Dm755 target/release/anibel-linux /app/bin/anibel-linux",
+        "install -Dm644 apps/linux/packaging/net.anibel.Anibel.desktop /app/share/applications/net.anibel.Anibel.desktop",
+        "install -Dm644 apps/linux/packaging/net.anibel.Anibel.metainfo.xml /app/share/metainfo/net.anibel.Anibel.metainfo.xml",
+        "install -Dm644 apps/linux/resources/net.anibel.Anibel.gschema.xml /app/share/glib-2.0/schemas/net.anibel.Anibel.gschema.xml",
+        "glib-compile-schemas /app/share/glib-2.0/schemas",
+        "install -Dm644 assets/Logo.png /app/share/icons/hicolor/256x256/apps/net.anibel.Anibel.png",
+        "python3 scripts/linux-install-notices.py cargo/vendor /app/share/licenses/anibel"
+      ],
+      "sources": [
+        {
+          "type": "file",
+          "path": "../../../Cargo.toml"
+        },
+        {
+          "type": "file",
+          "path": "../../../Cargo.lock"
+        },
+        {
+          "type": "file",
+          "path": "../../../rust-toolchain.toml"
+        },
+        {
+          "type": "file",
+          "path": "../../../LICENSE"
+        },
+        {
+          "type": "dir",
+          "path": "../../../crates",
+          "dest": "crates",
+          "skip": [
+            "target"
+          ]
+        },
+        {
+          "type": "dir",
+          "path": "..",
+          "dest": "apps/linux",
+          "skip": [
+            "target"
+          ]
+        },
+        {
+          "type": "file",
+          "path": "../../../scripts/linux-install-notices.py",
+          "dest": "scripts"
+        },
+        {
+          "type": "file",
+          "path": "../../windows/src/Assets/Logo.png",
+          "dest": "assets"
+        },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

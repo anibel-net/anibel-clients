@@ -259,11 +259,9 @@ pub unsafe extern "C" fn anibel_core_call(handle: i64, req_json: *const c_char) 
         let mode: CacheMode =
             serde_json::from_value(request.get("cache").cloned().unwrap_or(json!("default")))
                 .map_err(|_| AnibelError::BadArgs("cache must be default or reload".into()))?;
-        state.runtime.block_on(async {
-            if token.is_cancelled() {return Err(AnibelError::Cancelled);}
-            if crate::application::must_complete(op) {return state.application.call(op,&args,mode).await;}
-            tokio::select! {biased; _=token.cancelled()=>Err(AnibelError::Cancelled), result=state.application.call(op,&args,mode)=>result}
-        })
+        state
+            .runtime
+            .block_on(state.application.request(op, &args, mode, &token))
     }))
     .unwrap_or_else(|payload| {
         let msg = if let Some(s) = payload.downcast_ref::<&str>() {
