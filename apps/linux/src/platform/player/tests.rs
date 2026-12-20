@@ -379,7 +379,7 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
             if run==0 {
                 wait_for(||player.status.is_mapped()).await;
                 assert_eq!(player.phase.get(),Phase::Preparing);
-                let reveal=player.area.next_sibling().unwrap().downcast::<gtk::Revealer>().unwrap();reveal.set_reveal_child(false);
+                let reveal=player.enhanced.next_sibling().unwrap().downcast::<gtk::Revealer>().unwrap();reveal.set_reveal_child(false);
                 assert!(player.status.is_mapped()&&player.progress.is_mapped(),"Opening feedback disappeared with the controls");
                 glib::timeout_future(Duration::from_millis(200)).await;
                 let activity=gtk::WidgetPaintable::new(Some(&player.progress));
@@ -394,7 +394,7 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
             wait_for(||selected_track_is_current(&player,"sid")).await;
             let started=Instant::now();
             loop {
-                let counts=frame_counts(&app,&player,&paintable);
+                let counts=frame_counts(&app,&player.area,&paintable);
                 if counts.is_some_and(|(blue,white)|blue>1000&&white>20){break;}
                 if started.elapsed()>Duration::from_secs(8){
                     if let Some(path)=std::env::var_os("ANIBEL_TEST_ARTIFACTS"){save_window(&app,"failed-playback.png",&path).await;}
@@ -404,7 +404,7 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
             }
             }
             if run==2 {
-                let reveal=player.area.next_sibling().unwrap().downcast::<gtk::Revealer>().unwrap();reveal.set_reveal_child(true);
+                let reveal=player.enhanced.next_sibling().unwrap().downcast::<gtk::Revealer>().unwrap();reveal.set_reveal_child(true);
                 let page=app.navigation.visible_page().unwrap();
                 for name in ["Volume","Tracks and quality"] {
                     let menu=descendants(&page).into_iter().filter_map(|widget|widget.downcast::<gtk::MenuButton>().ok()).find(|button|button.tooltip_text().as_deref()==Some(name)).unwrap();
@@ -421,7 +421,7 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
                 let subtitle=player.tracks.borrow().as_array().unwrap().iter().find(|track|track["fileName"].as_str().is_some_and(|path|path.ends_with(".srt"))).unwrap()["id"].as_i64().unwrap();
                 player.select("sid",Some(subtitle));wait_for(||player.property::<String>("sub-text").is_some_and(|text|text.contains("SRT fixture"))).await;
                 wait_for(||selected_track_is_current(&player,"sid")).await;
-                wait_for(||frame_counts(&app,&player,&paintable).is_some_and(|(blue,white)|blue>1000&&white>20)).await;
+                wait_for(||frame_counts(&app,&player.area,&paintable).is_some_and(|(blue,white)|blue>1000&&white>20)).await;
             }
             if run==3 {
                 let url=server.url("/stream.m3u8");
@@ -432,7 +432,7 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
                     mpv.command("loadfile", &[&url,"replace"])
                 });
                 wait_for(||player.status.text().starts_with("Buffering")&&player.status.is_mapped()).await;
-                let reveal=player.area.next_sibling().unwrap().downcast::<gtk::Revealer>().unwrap();reveal.set_reveal_child(false);
+                let reveal=player.enhanced.next_sibling().unwrap().downcast::<gtk::Revealer>().unwrap();reveal.set_reveal_child(false);
                 assert!(player.status.is_mapped()&&player.progress.is_mapped(),"Buffering feedback disappeared with the controls");
                 assert!(player.status.text().contains('%'),"The native cache percentage is missing");
                 if let Some(path)=std::env::var_os("ANIBEL_TEST_ARTIFACTS"){save_window(&app,"buffering.png",&path).await;}
@@ -454,10 +454,11 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
             } else if run==1 {
                 wait_for(||player.position()>=34.0).await;
                 assert!(player.position()<39.0,"Resume did not use the core seek result");
-                let reveal=player.area.next_sibling().unwrap().downcast::<gtk::Revealer>().unwrap();
+                let reveal=player.enhanced.next_sibling().unwrap().downcast::<gtk::Revealer>().unwrap();
                 wait_for(||!reveal.reveals_child()).await;
                 player.set_paused(true);
                 assert!(reveal.reveals_child(),"Paused controls remained hidden");
+                verify_upscale(&app, &player).await;
                 player.set_paused(false);
             }
             if run==1 && let Some(path)=std::env::var_os("ANIBEL_TEST_ARTIFACTS"){save_window(&app,"playback.png",&path).await;}
@@ -506,6 +507,40 @@ fn native_frames_subtitles_separate_audio_seek_and_resume() {
         app.core.shutdown().await.unwrap();
         app.window.destroy();
     });
+}
+
+async fn verify_upscale(app: &App, player: &Rc<Player>) {
+    wait_for(|| player.property::<bool>("pause") == Some(true)).await;
+    let position = player.position();
+    assert!(player.filter.borrow().is_none());
+    assert!(!player.upscale.is_active());
+    assert!(player.upscale.parent().is_some());
+    player.upscale.set_active(true);
+    wait_for(|| player.upscale.is_sensitive() || !player.upscale.is_active()).await;
+    assert!(
+        player.upscale.is_active(),
+        "Anime4K init failed: {:?}",
+        player.enhanced.error()
+    );
+    let paintable = gtk::WidgetPaintable::new(Some(&player.enhanced));
+    wait_for(|| {
+        frame_counts(app, &player.enhanced, &paintable)
+            .is_some_and(|(blue, white)| blue > 1000 && white > 20)
+    })
+    .await;
+    player
+        .filter
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .verify_pixels(&player.enhanced);
+    if let Some(path) = std::env::var_os("ANIBEL_TEST_ARTIFACTS") {
+        save_window(app, "upscale.png", &path).await;
+    }
+    player.upscale.set_active(false);
+    assert!(player.filter.borrow().is_none() && !player.enhanced.is_visible());
+    assert_eq!(player.property::<bool>("pause"), Some(true));
+    assert!((player.position() - position).abs() < 0.2);
 }
 
 async fn open_menu(menu: &gtk::MenuButton) -> gtk::Popover {
@@ -657,10 +692,10 @@ async fn save_window(app: &App, name: &str, path: &std::ffi::OsStr) {
 
 fn frame_counts(
     app: &App,
-    player: &Player,
+    widget: &impl IsA<gtk::Widget>,
     paintable: &gtk::WidgetPaintable,
 ) -> Option<(usize, usize)> {
-    let pixels = rendered_pixels(app, &player.area, paintable)?;
+    let pixels = rendered_pixels(app, widget, paintable)?;
     Some((
         pixels
             .chunks_exact(4)

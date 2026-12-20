@@ -5,5 +5,6 @@ pub mod player;
 pub mod preferences;
 
 mod render;
+mod upscale;
 
 mod engine;

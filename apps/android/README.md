@@ -57,6 +57,18 @@ Material 3 Expressive currently uses the pinned 1.5.0-alpha28 library.
 Shared application rules remain in the Rust core. See
 [the core contract](../../docs/SHARED-CORE-SPEC.md).
 
+## Optional video enhancement
+
+In player settings on a phone or tablet, select **Anime4K 2×**. Android TV
+has the same switch in the transport bar. The filter starts off each time.
+The first enable prepares Media3's effect pipeline on the same player and
+can briefly interrupt the picture. Turning it off removes the shaders.
+Media3 keeps the video pipeline until the player closes.
+
+Processing needs OpenGL ES 3 and RGBA16F render targets. The switch is for
+unprotected SDR video up to 1920 × 1080. The libass overlay stays separate.
+The local tests cover both layouts and use the shared pixel fixture.
+
 ## Build
 
 Signed APK releases, GitHub Actions setup, and app updates are described in

@@ -32,6 +32,17 @@ playback closes. libass continues to own text subtitle rendering. The build targ
 the Windows 11 SDK for the bridge projection; TargetPlatformMinVersion remains
 Windows 10 (17763). Windows 10 device validation is still required.
 
+## Optional video enhancement
+
+The settings menu enables Anime4K for one player. WindowsMediaEngine keeps
+the same MediaPlayer and timeline. Frame notifications request at most one
+pending UI draw. Win2D uses the system shader compiler and the core's local
+HLSL programs. Copy each SDR frame to a shared GPU surface, process the
+signed intermediate channels, and display a double-size image under libass.
+The switch starts off. Embedded platform captions and unsupported inputs
+use the native surface. The smoke build tests the shared pixel fixture
+and toggles the filter during local MP4 playback.
+
 ## Feature structure
 
 `Shell` owns windows, routing and toolbar search. `Features` groups related views,

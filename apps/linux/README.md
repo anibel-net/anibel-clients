@@ -28,6 +28,15 @@ The layout follows the [GNOME interface patterns](https://developer.gnome.org/hi
 and uses the system theme. Decoded images have a shared in-memory cache, limited
 to 64 MiB and 64 entries. WSL fixture screenshots cover wide and narrow layouts.
 
+## Optional video enhancement
+
+Select **Tracks and quality → Anime4K 2×** to process the current video locally.
+The switch starts off. The GL area uses OpenGL 3.3 and two signed half-float
+textures for SDR inputs through 1920 × 1080. libmpv supplies the source frame
+including subtitles. Missing GL support or an unsupported frame restores the
+normal GTK picture. The local playback test checks the shader output against
+the common reference and verifies paused position and subtitle pixels.
+
 ## Arch and WSL
 
 Use Arch in WSL 2 with WSLg, or a Linux desktop. Install dependencies in Linux.

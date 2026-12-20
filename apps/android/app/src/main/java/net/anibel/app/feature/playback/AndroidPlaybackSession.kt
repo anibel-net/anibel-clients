@@ -35,8 +35,75 @@ internal class AndroidPlaybackSession(
         private set
     var rendered by mutableStateOf(false)
         private set
+    enum class Upscale(val label: Int) {
+        Direct(R.string.player_upscale), Loading(R.string.player_upscale_loading),
+        On(R.string.player_upscale), Off(R.string.player_upscale),
+        Unavailable(R.string.player_upscale_unavailable);
+
+        val canToggle get() = this == Direct || this == Off || this == On
+    }
+
+    var upscale by mutableStateOf(Upscale.Direct)
+        private set
+    private var filter: Anime4K? = null
+
+    // Only the first enable needs to prepare Media3's video effects pipeline.
+    // stop() keeps the item, position, playWhenReady and track overrides.
+    suspend fun toggleUpscale() {
+        val engine = player ?: return
+        if (!upscale.canToggle) return
+        if (upscale == Upscale.On) {
+            removeEffect(engine, Upscale.Off)
+            return
+        }
+        val first = upscale == Upscale.Direct
+        upscale = Upscale.Loading
+        try {
+            val main = android.os.Handler(engine.applicationLooper)
+            val effect = Anime4K.load(core) { source, available ->
+                main.post {
+                    if (engine === player && source === filter) {
+                        if (available) upscale = Upscale.On
+                        else removeEffect(engine, Upscale.Unavailable)
+                    }
+                }
+            }
+            if (engine !== player) return
+            val format = engine.videoFormat
+            if (format == null || !effect.accepts(format.width, format.height) || format.drmInitData != null ||
+                ColorInfo.isTransferHdr(format.colorInfo)) {
+                upscale = Upscale.Unavailable
+                return
+            }
+            filter = effect
+            if (first) {
+                rendered = false
+                engine.stop()
+            }
+            engine.setVideoEffects(listOf(effect))
+            if (first) engine.prepare()
+            else if (!engine.playWhenReady) engine.setVideoEffects(VideoFrameProcessor.REDRAW)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (engine === player) {
+                filter = null
+                upscale = Upscale.Unavailable
+                if (engine.playbackState == Player.STATE_IDLE) engine.prepare()
+            }
+        }
+    }
+
+    private fun removeEffect(engine: ExoPlayer, result: Upscale) {
+        filter = null
+        upscale = result
+        engine.setVideoEffects(emptyList())
+        if (!engine.playWhenReady && engine.playbackState == Player.STATE_READY)
+            engine.setVideoEffects(VideoFrameProcessor.REDRAW)
+    }
+
     suspend fun run(args: JSONObject) = withContext(Dispatchers.Main.immediate) {
         external = null
+        upscale = Upscale.Direct
         playbackState = Player.STATE_IDLE
         error = ""
         rendered = false
@@ -79,7 +146,13 @@ internal class AndroidPlaybackSession(
                 setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
                 setHandleAudioBecomingNoisy(true)
                 addListener(object : Player.Listener {
-                    override fun onPlayerError(failure: PlaybackException) { error = failure.message ?: ui(R.string.playback_failed) }
+                    override fun onPlayerError(failure: PlaybackException) {
+                        if (filter != null && (failure.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
+                                failure.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED)) {
+                            removeEffect(this@apply, Upscale.Unavailable)
+                            prepare()
+                        } else error = failure.message ?: ui(R.string.playback_failed)
+                    }
                     override fun onPlaybackStateChanged(state: Int) { this@AndroidPlaybackSession.playbackState = state }
                     override fun onRenderedFirstFrame() { rendered = true }
                 })
@@ -140,6 +213,7 @@ internal class AndroidPlaybackSession(
             active?.pause()
             val position = active?.currentPosition?.coerceAtLeast(0)?.div(1000.0) ?: 0.0
             val duration = active?.duration?.coerceAtLeast(0)?.div(1000.0) ?: 0.0
+            filter = null
             active?.release(); player = null
             assHandler?.release(); assHandler = null
             session?.let { id -> withContext(NonCancellable) {

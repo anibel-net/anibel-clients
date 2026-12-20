@@ -21,6 +21,7 @@ class AppleReleaseTests(unittest.TestCase):
             folder = self.root / f"Anibel.Net-{platform}" / f"1.2.3-7-{platform}"
             notices = folder / "Notices"
             shutil.copytree(release.APPLE / "Sources/Notices", notices)
+            shutil.copy(release.ANIME4K_LICENSE, notices)
             for name in ("LICENSE", "Cargo.lock"):
                 shutil.copyfile(release.ROOT / name, notices / name)
             (notices / "cargo/example").mkdir(parents=True)
@@ -42,7 +43,10 @@ class AppleReleaseTests(unittest.TestCase):
     def test_collects_all_three_workflow_folders_and_refuses_overwrite(self):
         self.collect()
         sums = (self.output / "SHA256SUMS").read_text().splitlines()
-        self.assertEqual(len(sums), 7)
+        self.assertEqual(len(sums), 9)
+        for arch in ("arm64", "x86_64"):
+            for suffix in ("zip", "dmg"):
+                self.assertTrue((self.output / f"Anibel.Net-1.2.3-macOS-{arch}.{suffix}").is_file())
         for line in sums:
             digest, name = line.split("  ")
             self.assertEqual(digest, release.checksum(self.output / name))
@@ -51,6 +55,12 @@ class AppleReleaseTests(unittest.TestCase):
                 self.assertIn(platform + "/cargo/example/LICENSE", archive.namelist())
         with self.assertRaises(FileExistsError):
             self.collect()
+
+    def test_missing_intel_dmg_leaves_no_release(self):
+        next(self.root.glob("Anibel.Net-macos/*/*-x86_64.dmg")).unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.collect()
+        self.assertFalse(self.output.exists())
 
     def test_corrupt_device_package_leaves_no_release(self):
         next(self.root.glob("Anibel.Net-tvos/*/*.ipa")).write_bytes(b"changed")

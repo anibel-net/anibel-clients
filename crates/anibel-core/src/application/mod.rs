@@ -2,6 +2,7 @@
 
 use crate::protocol::Command;
 
+mod anime4k;
 mod cache;
 mod continuation;
 mod downloads;
@@ -280,12 +281,14 @@ impl Application {
         let result: Result<Value> = match op {
             Command::RememberEpisode => self.continuation.remember_episode(args),
             Command::SelectTracks => presentation_data::tracks(args),
+            Command::VideoUpscale => anime4k::plan(args),
             Command::VideoQualities => presentation_data::video_qualities(args),
             Command::MediaKind => arg(args, "mediaType").and_then(presentation_data::media_kind),
             Command::Capabilities => {
                 let formats = downloads::POLICY.formats();
                 let mut features = vec![
                     "playback",
+                    "videoUpscale",
                     "reader",
                     "session",
                     "cancellation",

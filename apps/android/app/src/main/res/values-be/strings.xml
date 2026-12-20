@@ -310,6 +310,9 @@
     <string name="player_fill">Запоўніць экран</string>
     <string name="player_fit">Паказаць відэа цалкам</string>
     <string name="player_pip">Відарыс у відарысе</string>
+    <string name="player_upscale">Anime4K 2×</string>
+    <string name="player_upscale_loading">Падрыхтоўка Anime4K…</string>
+    <string name="player_upscale_unavailable">Anime4K недаступны</string>
     <string name="player_quality">Якасць відэа</string>
     <string name="player_highest">Найвышэйшая даступная</string>
     <string name="app_update_debug">Для абнаўленняў усталюйце падпісаны APK з выпускаў GitHub.</string>

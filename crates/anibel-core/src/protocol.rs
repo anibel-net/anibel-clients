@@ -71,6 +71,7 @@ pub enum Command {
     Version,
     VideoInfo,
     VideoQualities,
+    VideoUpscale,
 }
 
 impl Command {

@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import AVFoundation
+import Metal
 import CAnibelCore
 @testable import Anibel
 
@@ -92,6 +93,61 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         await core.close()
     }
 
+    @MainActor func testAnime4KMetalMatchesReferencePixels() async throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Metal is unavailable") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let core = try await CoreClient.open(directory: directory)
+        let filter: Anime4K
+        do { filter = try await Anime4K.load(core: core) }
+        catch { await core.close(); throw error }
+        await core.close()
+        XCTAssertTrue(filter.accepts(width: 1920, height: 1080))
+        XCTAssertFalse(filter.accepts(width: Int.max, height: 1))
+        XCTAssertFalse(filter.accepts(width: 0, height: 1080))
+
+        // 3 × 2 RGB image. Scalar reference uses the WebSR S weights, edge
+        // clamping and bilinear sampling. Half-float intermediates can round.
+        struct Reference: Decodable {
+            let input: [[UInt8]]
+            let expected: [[Int]]
+        }
+        let reference: Reference = try fixture("anime4k.json")
+        let rgb = reference.input
+        let expected = reference.expected
+        guard rgb.count == 6, expected.count == 24,
+              rgb.allSatisfy({ $0.count == 3 }), expected.allSatisfy({ $0.count == 3 }) else {
+            return XCTFail("Invalid reference pixels")
+        }
+        func texture(_ w: Int, _ h: Int) throws -> MTLTexture {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+            d.usage = [.shaderRead, .shaderWrite]
+            return try XCTUnwrap(filter.device.makeTexture(descriptor: d))
+        }
+        let source = try texture(3, 2), target = try texture(6, 4)
+        let input: [UInt8] = rgb.flatMap { [$0[2], $0[1], $0[0], 255] }
+        source.replace(region: MTLRegionMake2D(0, 0, 3, 2), mipmapLevel: 0, withBytes: input, bytesPerRow: 12)
+        let buffer = try filter.encode(source: source, target: target)
+        if target.storageMode == .managed {
+            let sync = try XCTUnwrap(buffer.makeBlitCommandEncoder())
+            sync.synchronize(resource: target)
+            sync.endEncoding()
+        }
+        await withCheckedContinuation { done in
+            buffer.addCompletedHandler { _ in done.resume() }
+            buffer.commit()
+        }
+        XCTAssertEqual(buffer.status, .completed)
+        var bytes = [UInt8](repeating: 0, count: 6 * 4 * 4)
+        target.getBytes(&bytes, bytesPerRow: 24, from: MTLRegionMake2D(0, 0, 6, 4), mipmapLevel: 0)
+        for (i, pixel) in expected.enumerated() {
+            for c in 0..<3 {
+                XCTAssertLessThanOrEqual(abs(Int(bytes[i * 4 + 2 - c]) - pixel[c]), 2, "pixel \(i), channel \(c)")
+            }
+            XCTAssertEqual(bytes[i * 4 + 3], 255)
+        }
+    }
+
     func testQualityVariantsWithDuplicateOrUnknownSizes() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -138,10 +194,14 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertThrowsError(try FixedQualityPlaylist.filter(expanded, base: longBase, resolution: hd))
     }
 
-    func testCommandsMatchSharedContract() throws {
+    private func fixture<T: Decodable>(_ name: String) throws -> T {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../crates/anibel-core/tests/fixtures/commands.json").standardizedFileURL
-        let expected = try JSONDecoder().decode([String].self, from: Data(contentsOf: source))
+            .appendingPathComponent("../../../crates/anibel-core/tests/fixtures/").appendingPathComponent(name).standardizedFileURL
+        return try JSONDecoder().decode(T.self, from: Data(contentsOf: source))
+    }
+
+    func testCommandsMatchSharedContract() throws {
+        let expected: [String] = try fixture("commands.json")
         XCTAssertEqual(Set(expected), Set(CoreCommand.allCases.map(\.rawValue)))
     }
 
@@ -543,7 +603,21 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
             let legible = try await item.asset.loadMediaSelectionGroup(for: .legible)
             let group = try XCTUnwrap(legible)
             XCTAssertTrue(session.subtitleOptions.contains(.embedded(0)))
-            session.selectSubtitle(.embedded(0))
+            session.setUpscale(true)
+            session.setUpscale(false)
+            XCTAssertFalse(session.upscaleEnabled)
+            if MTLCreateSystemDefaultDevice() != nil {
+                session.setUpscale(true)
+                if case .preparing(let task) = session.upscale { await task.value }
+                XCTAssertNotNil(session.enhancedVideo)
+                XCTAssertTrue(session.player.currentItem === item)
+                XCTAssertEqual(item.currentTime().seconds, position, accuracy: 0.1)
+            }
+            item.select(group.options.first, in: group)
+            for _ in 0..<100 where session.subtitle != .embedded(0) { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(session.subtitle, .embedded(0))
+            XCTAssertFalse(session.upscaleEnabled)
+            XCTAssertFalse(session.canUpscale)
             XCTAssertNil(session.subtitleImage)
             XCTAssertEqual(item.currentMediaSelection.selectedMediaOption(in: group), group.options.first)
             session.selectSubtitle(.off)
@@ -555,7 +629,9 @@ final class CoreTests: XCTestCase, @unchecked Sendable {
                 try await Task.sleep(for: .milliseconds(30))
             }
             XCTAssertNotNil(session.subtitleImage, "Selecting a subtitle while paused must refresh the current frame")
+            session.setUpscale(true)
             await session.close()
+            XCTAssertFalse(session.upscaleEnabled)
             XCTAssertNil(session.player.currentItem)
             let _: CoreStatus = try await core.call(.clearPlaybackAssets)
             await core.close()

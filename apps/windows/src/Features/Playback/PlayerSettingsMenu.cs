@@ -74,6 +74,20 @@ internal sealed class PlayerSettingsMenu(Func<PlayerController?> current, Func<V
                 new[] { (0L, "Выключаны") }.Concat(engine.ReadSubtitleTracks()
                     .Select(t => (t.Id, TrackLabel(t.Id, t.Title, t.Lang)))),
                 engine.SubTrack, engine.SetSubTrack);
+            var enhance = new ToggleMenuFlyoutItem
+            {
+                Text = engine.UpscaleLabel,
+                IsChecked = engine.IsUpscaled,
+                IsEnabled = engine.CanToggleUpscale
+            };
+            enhance.Click += async (_, _) =>
+            {
+                if (!ReferenceEquals(engine, current()?.Engine)) return;
+                await engine.SetUpscaleAsync(enhance.IsChecked);
+                if (ReferenceEquals(engine, current()?.Engine) && enhance.IsChecked && !engine.IsUpscaled)
+                    notice(engine.UpscaleLabel, true);
+            };
+            menu.Items.Add(enhance);
             var currentQuality = qualities.Choices.FirstOrDefault(q => q.Selected)?.Label ?? "Аўта";
             var qualityMenu = new MenuFlyoutSubItem { Text = $"Якасць відэа · {currentQuality}" };
             menu.Items.Add(qualityMenu);

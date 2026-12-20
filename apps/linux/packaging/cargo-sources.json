@@ -1406,6 +1406,19 @@
   {
     "type": "archive",
     "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/glow/glow-0.16.0.crate",
+    "sha256": "c5e5ea60d70410161c8bf5da3fdfeaa1c72ed2c15f8bbb9d19fe3a4fad085f08",
+    "dest": "cargo/vendor/glow-0.16.0"
+  },
+  {
+    "type": "inline",
+    "dest": "cargo/vendor/glow-0.16.0",
+    "dest-filename": ".cargo-checksum.json",
+    "contents": "{\"package\":\"c5e5ea60d70410161c8bf5da3fdfeaa1c72ed2c15f8bbb9d19fe3a4fad085f08\",\"files\":{}}"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
     "url": "https://static.crates.io/crates/gobject-sys/gobject-sys-0.22.9.crate",
     "sha256": "07595c9ba696bd9819cb6a8df39f08078f3dd679508fe052dd558492c2053834",
     "dest": "cargo/vendor/gobject-sys-0.22.9"
@@ -2195,6 +2208,19 @@
     "dest": "cargo/vendor/libdbus-sys-0.2.7",
     "dest-filename": ".cargo-checksum.json",
     "contents": "{\"package\":\"328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043\",\"files\":{}}"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/libloading/libloading-0.8.9.crate",
+    "sha256": "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55",
+    "dest": "cargo/vendor/libloading-0.8.9"
+  },
+  {
+    "type": "inline",
+    "dest": "cargo/vendor/libloading-0.8.9",
+    "dest-filename": ".cargo-checksum.json",
+    "contents": "{\"package\":\"d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55\",\"files\":{}}"
   },
   {
     "type": "archive",
@@ -3534,6 +3560,19 @@
     "dest": "cargo/vendor/slab-0.4.12",
     "dest-filename": ".cargo-checksum.json",
     "contents": "{\"package\":\"0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5\",\"files\":{}}"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/slotmap/slotmap-1.1.1.crate",
+    "sha256": "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038",
+    "dest": "cargo/vendor/slotmap-1.1.1"
+  },
+  {
+    "type": "inline",
+    "dest": "cargo/vendor/slotmap-1.1.1",
+    "dest-filename": ".cargo-checksum.json",
+    "contents": "{\"package\":\"bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038\",\"files\":{}}"
   },
   {
     "type": "archive",

@@ -101,6 +101,7 @@ public sealed partial class PlayerHost : UserControl
             var surfaces = new PlayerSurfaces
             {
                 VideoPanel = VideoPanel,
+                EnhancedVideo = EnhancedVideo,
                 SubtitleOverlay = SubtitleOverlay,
                 EmbedHost = EmbedSurface,
             };

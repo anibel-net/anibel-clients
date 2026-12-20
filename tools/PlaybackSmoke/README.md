@@ -23,7 +23,9 @@ apps/windows/src/bin/x64/Debug/net10.0-windows10.0.22000.0/win-x64/Anibel.Net.ex
 The test opens a window and writes `artifacts/native-playback-test/result.txt`.
 Success ends with `ALL PASSED`. It exercises the real Windows media engine and
 libass using MP4, HLS, DASH, separate audio, and MKV with embedded subtitles/fonts.
-It checks the published title-bar logo URI, clock progress, subtitle pixels, track switching, volume/mute, pause,
+The test checks the shared Anime4K reference pixels and enables and disables
+the filter during local MP4 playback. It also checks the published title-bar
+logo URI, clock progress, subtitle pixels, track switching, volume/mute, pause,
 seek, resizing, and moving to a PiP window and back. Adaptive stream checks verify
 the highest default quality and decoded resolution after lower/higher selections,
 with playback position, pause state, audio, and subtitles preserved.

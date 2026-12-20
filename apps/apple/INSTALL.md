@@ -16,7 +16,12 @@
 
 - Для iPhone і iPad выберыце файл `*-ios-unsigned.ipa`.
 - Для Apple TV выберыце файл `*-tvos-unsigned.ipa`.
-- Для Mac выберыце `*-macOS-universal.dmg` або `*-macOS-universal.zip`.
+- Для Mac з чыпам Apple (M1, M2 ці навейшым) выберыце `*-macOS-arm64.dmg` або `*-macOS-arm64.zip`.
+- Для Mac з працэсарам Intel выберыце `*-macOS-x86_64.dmg` або `*-macOS-x86_64.zip`.
+
+Каб даведацца, які ў вас Mac, адкрыйце ** → Пра гэты Mac**.
+У выпуску 0.1.0 таксама ёсць універсальная зборка для абодвух тыпаў Mac.
+Для асобных зборак Mac у гэтым выпуску выкарыстоўвайце файл `SHA256SUMS-macOS` замест `SHA256SUMS`.
 
 Для праверкі спампуйце таксама `SHA256SUMS` і пакладзіце яго побач з файлам.
 У Тэрмінале адкрыйце гэтую папку і выканайце `shasum -a 256 -c --ignore-missing SHA256SUMS`.

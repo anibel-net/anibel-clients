@@ -508,6 +508,15 @@ IPA as supported, test signing, first launch, update, credential retention and
 refresh with the named tool on each advertised device. Do not ship personal
 profiles, certificates, passwords or a promise of an install with one tap.
 
+## Optional video enhancement
+
+The session gets the five Anime4K programs and size limits from the Rust core.
+Metal compiles them on demand. The display link reads frames from the current
+AVPlayer item. The enhanced layer follows the video rectangle below the app's
+subtitle overlay. Switching quality detaches the old output. Stop, AirPlay,
+embedded captions or unsupported frames restore the AVKit path. The session
+keeps its clock, selected stream and history throughout.
+
 ## Mac distribution and updates
 
 Build a native app with an ad hoc signature. Package it in a DMG with an
@@ -544,8 +553,9 @@ download page is only a file-integrity check.
 
 [Apple CI](../../.github/workflows/apple.yml) runs three jobs on GitHub's
 [Xcode 27 image](https://github.com/actions/runner-images/issues/15397).
-The Mac job checks Rust, runs Mac tests against a local server, verifies the
-DMG and checks the app signature and both CPU types in the extracted ZIP.
+The Mac job checks Rust and runs Mac tests against a local server. It exports
+one signed slice per architecture, verifies each DMG, and checks the signature
+and exact architecture of each extracted ZIP.
 Each device job compiles its simulator target, builds an unsigned IPA and
 checks the extracted device bundle. Only tvOS includes the Top Shelf extension.
 The extension must match the parent app ID and version. Package checks run
@@ -565,8 +575,10 @@ Only this job can write a draft to GitHub Releases. Check the files and publish
 the draft manually. Never replace files in a published release.
 
 ```text
-Anibel.Net-VERSION-macOS-universal.dmg
-Anibel.Net-VERSION-macOS-universal.zip
+Anibel.Net-VERSION-macOS-arm64.dmg
+Anibel.Net-VERSION-macOS-arm64.zip
+Anibel.Net-VERSION-macOS-x86_64.dmg
+Anibel.Net-VERSION-macOS-x86_64.zip
 Anibel.Net-VERSION-ios-unsigned.ipa
 Anibel.Net-VERSION-tvos-unsigned.ipa
 INSTALL.md
@@ -611,7 +623,7 @@ artifacts bounded; do not copy build caches into the repository or release files
 | Mac ad hoc signing | No paid account | Gatekeeper prompts and credential access need testing |
 | Manual Mac updates first | No update key or installer dependency for the first release | Users replace the app themselves |
 | Sparkle later | Established update installation and signature checks | Private-key backup, feed hosting and helper checks are required |
-| Universal Mac release | One download for Apple silicon and Intel | Larger package and an extra runtime test |
+| Separate Mac builds | Smaller files for Apple silicon and Intel | Users select a CPU type |
 | TV streaming only | Fits removable local storage | No durable offline library; local history can be lost |
 | iPhone foreground downloads first | Retains one Rust queue owner | Transfers pause when app execution time ends |
 

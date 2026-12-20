@@ -70,7 +70,7 @@ struct SettingsView: View {
 #endif
 
 struct LicenseView: View {
-    private let files = ["ThirdPartyNotices", "License-libass", "License-libunibreak", "License-freetype", "License-fribidi", "License-harfbuzz", "License-mpvkit"]
+    private let files = ["ThirdPartyNotices", "License-Anime4K", "License-libass", "License-libunibreak", "License-freetype", "License-fribidi", "License-harfbuzz", "License-mpvkit"]
     var body: some View {
         List(files, id: \.self) { name in
             NavigationLink(name.replacingOccurrences(of: "License-", with: "")) {

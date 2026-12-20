@@ -87,6 +87,7 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                             SizeChanged="OnSurfaceSizeChanged" />
+            <Image x:Name="EnhancedVideo" Grid.RowSpan="3" Stretch="Uniform" IsHitTestVisible="False" />
             <Image x:Name="SubtitleOverlay" Grid.RowSpan="3" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
             <Grid x:Name="EmbedSurface" Grid.Row="1" />
 

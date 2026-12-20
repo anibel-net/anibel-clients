@@ -30,6 +30,7 @@ final class PlayerSession: Identifiable {
     private var embeddedGroup: AVMediaSelectionGroup?
     private(set) var qualities: [PlaybackQuality] = []
     private(set) var quality = PlaybackQuality.automatic
+    private(set) var upscale = Upscale.off
     var subtitleOptions: [Subtitle] {
         [.off] + opened.subtitlePaths.indices.map(Subtitle.external)
             + (embeddedGroup?.options.indices.map(Subtitle.embedded) ?? [])
@@ -47,6 +48,7 @@ final class PlayerSession: Identifiable {
     private var timeObserver: Any?
     private var positionObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var selectionObserver: NSObjectProtocol?
     private var renderTask: Task<Void, Never>?
     private var reportTask: Task<Void, Never>?
     private var subtitleTask: Task<Void, Never>?
@@ -155,6 +157,20 @@ final class PlayerSession: Identifiable {
 
     private func observeEnd(of item: AVPlayerItem) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let selectionObserver { NotificationCenter.default.removeObserver(selectionObserver) }
+        // The tvOS remote can also select an embedded track in AVKit.
+        selectionObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.mediaSelectionDidChangeNotification, object: item, queue: .main) { [weak self, weak item] _ in
+            Task { @MainActor in
+                guard let self, let item, self.player.currentItem === item, self.phase != .closed,
+                      let group = self.embeddedGroup else { return }
+                if let option = item.currentMediaSelection.selectedMediaOption(in: group),
+                   let index = group.options.firstIndex(of: option) {
+                    self.selectSubtitle(.embedded(index))
+                } else if case .embedded = self.subtitle {
+                    self.selectSubtitle(.off)
+                }
+            }
+        }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self, weak item] _ in
             Task { @MainActor in
                 guard let self, self.phase != .closed, self.player.currentItem === item else { return }
@@ -170,8 +186,11 @@ final class PlayerSession: Identifiable {
             failure = "Не ўдалося адкрыць відэа. Магчыма, фармат не падтрымліваецца."
             return
         }
+        if let size = player.currentItem?.presentationSize, size != presentationSize,
+           size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite {
+            presentationSize = size
+        }
         if phase == .opening, player.currentItem?.status == .readyToPlay {
-            if let size = player.currentItem?.presentationSize, size.width > 0, size.height > 0 { presentationSize = size }
             phase = .playing
             report(.ready)
         }
@@ -195,6 +214,63 @@ final class PlayerSession: Identifiable {
         #else
         false
         #endif
+    }
+
+    enum Upscale {
+        case off, preparing(Task<Void, Never>), active(EnhancedVideo), unavailable
+    }
+
+    var enhancedVideo: EnhancedVideo? {
+        if case .active(let video) = upscale { return video }
+        return nil
+    }
+
+    var upscaleEnabled: Bool {
+        switch upscale {
+        case .preparing, .active: true
+        case .off, .unavailable: false
+        }
+    }
+
+    var canUpscale: Bool {
+        guard !usesAirPlay, phase != .closed else { return false }
+        // AVKit renders embedded subtitles in the original video layer.
+        if case .embedded = subtitle { return false }
+        return true
+    }
+
+    var upscaleLabel: String {
+        if case .unavailable = upscale { return "Anime4K 2× · Недаступна" }
+        if usesAirPlay { return "Anime4K 2× · Без AirPlay" }
+        if case .embedded = subtitle { return "Anime4K 2× · Без убудаваных субцітраў" }
+        return "Anime4K 2×"
+    }
+
+    func setUpscale(_ enabled: Bool) {
+        guard enabled != upscaleEnabled else { return }
+        if !enabled {
+            if case .preparing(let task) = upscale { task.cancel() }
+            enhancedVideo?.stop()
+            upscale = .off
+            return
+        }
+        guard canUpscale else { return }
+        upscale = .preparing(Task { [weak self, core] in
+            do {
+                let filter = try await Anime4K.load(core: core)
+                guard !Task.isCancelled, let self else { return }
+                guard canUpscale else { upscale = .off; return }
+                upscale = .active(try EnhancedVideo(filter, session: self))
+            } catch {
+                if !Task.isCancelled { self?.upscale = .unavailable }
+            }
+        })
+    }
+
+    func upscaleFailed(_ video: EnhancedVideo) {
+        guard video === enhancedVideo else { return }
+        video.stop()
+        upscale = .unavailable
     }
 
     func selectQuality(_ option: PlaybackQuality) {
@@ -249,6 +325,7 @@ final class PlayerSession: Identifiable {
         audioGroup = audible
         embeddedGroup = legible
         observeEnd(of: item)
+        enhancedVideo?.detachItem()
         player.replaceCurrentItem(with: item)
         if rate != 0 { player.rate = rate }
         quality = choice
@@ -276,6 +353,7 @@ final class PlayerSession: Identifiable {
         let previous = subtitleTask
         previous?.cancel()
         subtitle = option
+        if !canUpscale { setUpscale(false) }
         subtitleImage = nil
         subtitleTask = Task {
             await previous?.value
@@ -354,10 +432,12 @@ final class PlayerSession: Identifiable {
     func close() async {
         guard phase != .closed else { return }
         phase = .closed
+        setUpscale(false)
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
         if let positionObserver { player.removeTimeObserver(positionObserver); self.positionObserver = nil }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver); self.endObserver = nil }
+        if let selectionObserver { NotificationCenter.default.removeObserver(selectionObserver); self.selectionObserver = nil }
         qualityTask?.cancel()
         subtitleTask?.cancel()
         await qualityTask?.value
@@ -402,7 +482,10 @@ struct PlayerScreen: View {
             #if os(iOS)
             PlayerControls(session: session, close: close)
                 .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
-                    if session.usesAirPlay { session.selectQuality(.automatic) }
+                    if session.usesAirPlay {
+                        session.setUpscale(false)
+                        session.selectQuality(.automatic)
+                    }
                 }
             #else
             errorMessage
@@ -437,12 +520,14 @@ struct PlayerScreen: View {
 private struct NativePlayer: UIViewControllerRepresentable {
     let session: PlayerSession
 
-    func makeCoordinator() -> UIImageView {
-        let image = UIImageView()
-        image.contentMode = .scaleAspectFit
-        image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        return image
+    @MainActor final class Coordinator {
+        let subtitle = UIImageView()
+        #if os(tvOS)
+        let menus = TVPlayerMenus()
+        #endif
     }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -452,7 +537,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
         controller.showsPlaybackControls = false
         #elseif os(tvOS)
         if !session.opened.subtitlePaths.isEmpty { controller.allowedSubtitleOptionLanguages = [] }
-        controller.transportBarCustomMenuItems = session.transportMenus
+        context.coordinator.menus.update(controller, session: session)
         controller.player?.currentItem?.externalMetadata = [
             metadata(.commonIdentifierTitle, session.title),
             metadata(.iTunesMetadataTrackSubTitle, session.episodeTitle)
@@ -460,15 +545,22 @@ private struct NativePlayer: UIViewControllerRepresentable {
         #endif
         controller.view.accessibilityIdentifier = "native-player"
         if let overlay = controller.contentOverlayView {
-            context.coordinator.frame = overlay.bounds
-            overlay.addSubview(context.coordinator)
+            let image = context.coordinator.subtitle
+            image.contentMode = .scaleAspectFit
+            image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            image.frame = overlay.bounds
+            overlay.addSubview(image)
         }
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== session.player { controller.player = session.player }
-        context.coordinator.image = session.subtitleImage.map { UIImage(cgImage: $0) }
+        #if os(tvOS)
+        context.coordinator.menus.update(controller, session: session)
+        #endif
+        context.coordinator.subtitle.image = session.subtitleImage.map { UIImage(cgImage: $0) }
+        if let overlay = controller.contentOverlayView { session.enhancedVideo?.attach(to: overlay) }
     }
 
     #if os(tvOS)

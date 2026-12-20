@@ -8,6 +8,7 @@ vendor, destination = map(Path, sys.argv[1:])
 destination.mkdir(parents=True, exist_ok=True)
 shutil.copyfile('LICENSE', destination / 'LICENSE')
 shutil.copyfile('Cargo.lock', destination / 'Cargo.lock')
+shutil.copyfile('crates/anibel-core/src/application/anime4k/License-Anime4K.txt', destination / 'License-Anime4K.txt')
 for crate in sorted(vendor.iterdir()):
     for source in crate.rglob('*'):
         if source.is_file() and source.name.lower().startswith(('license', 'copying', 'notice')):

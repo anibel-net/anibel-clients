@@ -1,6 +1,7 @@
 use super::{
     engine::{Engine, Event},
     render::Renderer,
+    upscale::Filter,
 };
 use crate::{app::App, ui};
 use adw::prelude::*;
@@ -40,6 +41,9 @@ pub struct Player {
     surface: RefCell<Surface>,
     engine: Engine,
     area: gtk::Picture,
+    enhanced: gtk::GLArea,
+    upscale: adw::SwitchRow,
+    filter: RefCell<Option<Filter>>,
     title: String,
     pause: gtk::ToggleButton,
     phase: Cell<Phase>,
@@ -105,6 +109,14 @@ impl Player {
             .build();
         let content = gtk::Overlay::new();
         content.set_child(Some(&area));
+        let enhanced = gtk::GLArea::builder()
+            .allowed_apis(gtk::gdk::GLAPI::GL)
+            .auto_render(false)
+            .visible(false)
+            .can_target(false)
+            .build();
+        enhanced.set_required_version(3, 3);
+        content.add_overlay(&enhanced);
         let controls = gtk::Box::builder()
             .orientation(Orientation::Vertical)
             .spacing(6)
@@ -183,6 +195,7 @@ impl Player {
             .popover(&gtk::Popover::builder().child(&volume).build())
             .build();
         row.append(&volume_menu);
+        let upscale = adw::SwitchRow::builder().title("Anime4K 2×").build();
         let track_controls = ui::list();
         track_controls.set_margin_start(6);
         track_controls.set_margin_end(6);
@@ -216,6 +229,9 @@ impl Player {
             surface: RefCell::new(Surface::Pending(mpv)),
             engine,
             area: area.clone(),
+            enhanced,
+            upscale,
+            filter: RefCell::new(None),
             title: title.to_owned(),
             pause: pause.clone(),
             phase: Cell::new(Phase::Preparing),
@@ -251,6 +267,22 @@ impl Player {
         seek.connect_change_value(move |_, _, position| {
             if let Some(player) = weak.upgrade() {
                 player.seek_to(position);
+            }
+            glib::Propagation::Stop
+        });
+        let weak = Rc::downgrade(&player);
+        player.upscale.connect_active_notify(move |row| {
+            if let Some(player) = weak.upgrade() {
+                player.set_enhancement(row.is_active());
+            }
+        });
+        let weak = Rc::downgrade(&player);
+        player.enhanced.connect_render(move |_, _| {
+            if let Some(player) = weak.upgrade()
+                && !player.draw_enhanced()
+            {
+                // Change widgets outside GTK's snapshot pass.
+                glib::idle_add_local_once(move || player.enhancement_unavailable());
             }
             glib::Propagation::Stop
         });
@@ -457,6 +489,10 @@ impl Player {
         )
     }
     fn draw(self: &Rc<Self>) {
+        if self.filter.borrow().is_some() {
+            self.enhanced.queue_render();
+            return;
+        }
         let (width, height) = self.frame_size();
         let result = match &*self.surface.borrow() {
             Surface::Ready(renderer) => renderer.render(width, height),
@@ -466,6 +502,70 @@ impl Player {
             Some(frame) => self.area.set_paintable(Some(&frame)),
             None => self.failed(),
         }
+    }
+
+    fn set_enhancement(self: &Rc<Self>, active: bool) {
+        if !active {
+            self.filter.borrow_mut().take();
+            self.enhanced.set_visible(false);
+            self.draw();
+            return;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let player = self.clone();
+        self.upscale.set_sensitive(false);
+        glib::spawn_future_local(async move {
+            let plan = app
+                .call(Command::VideoUpscale, json!({"renderer":"gl"}))
+                .await
+                .ok()
+                .and_then(|data| serde_json::from_value(data).ok());
+            if matches!(player.phase.get(), Phase::Closing | Phase::Closed)
+                || !player.upscale.is_active()
+            {
+                return;
+            }
+            player.enhanced.set_visible(true);
+            let Some(filter) = plan.and_then(|p| Filter::new(&player.enhanced, p)) else {
+                player.enhancement_unavailable();
+                return;
+            };
+            player.filter.replace(Some(filter));
+            player.upscale.set_sensitive(true);
+            player.draw();
+        });
+    }
+
+    fn enhancement_unavailable(&self) {
+        if let Some(app) = self.app.upgrade() {
+            self.upscale.set_subtitle(app.t(
+                "Недаступна для гэтага відэа або прылады",
+                "Unavailable for this video or device",
+            ));
+        }
+        self.upscale.set_sensitive(false);
+        self.upscale.set_active(false);
+    }
+
+    fn draw_enhanced(&self) -> bool {
+        let mut filter = self.filter.borrow_mut();
+        let Some(filter) = filter.as_mut() else {
+            return true;
+        };
+        let width = self.property::<i32>("dwidth").unwrap_or(0);
+        let height = self.property::<i32>("dheight").unwrap_or(0);
+        let Surface::Ready(renderer) = &*self.surface.borrow() else {
+            return true;
+        };
+        !matches!(
+            self.property::<String>("video-params/gamma").as_deref(),
+            Some("pq" | "hlg")
+        ) && filter.accepts(width, height)
+            && renderer
+                .pixels(width, height)
+                .is_some_and(|pixels| filter.draw(width, height, &pixels))
     }
 
     fn poll(self: &Rc<Self>) {
@@ -513,10 +613,11 @@ impl Player {
                 return;
             }
             let size = self.frame_size();
-            if self
-                .area
-                .paintable()
-                .is_none_or(|frame| (frame.intrinsic_width(), frame.intrinsic_height()) != size)
+            if self.filter.borrow().is_none()
+                && self
+                    .area
+                    .paintable()
+                    .is_none_or(|frame| (frame.intrinsic_width(), frame.intrinsic_height()) != size)
             {
                 self.draw();
             }
@@ -647,6 +748,9 @@ impl Player {
             {
                 let choices: Vec<&Value> = choices.iter().collect();
                 player.track_choice(&choices, "vid", false);
+            }
+            if video.iter().any(|t| t["image"] != true) {
+                player.track_controls.append(&player.upscale);
             }
         });
     }
@@ -786,6 +890,7 @@ impl Player {
         }
         self.report("close");
         self.engine.stop();
+        self.filter.borrow_mut().take();
         drop(self.surface.replace(Surface::Closed));
         self.area.set_paintable(None::<&gtk::gdk::Paintable>);
         self.notify_remote();

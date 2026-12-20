@@ -38,6 +38,7 @@ def collect(platform, destination):
     shutil.copytree(APPLE / "Sources/Notices", destination)
     for name in ("LICENSE", "Cargo.lock"):
         shutil.copyfile(ROOT / name, destination / name)
+    shutil.copyfile(ROOT / "crates/anibel-core/src/application/anime4k/License-Anime4K.txt", destination / "License-Anime4K.txt")
     crates = {p["id"]: p for target in TARGETS[platform] for p in dependencies(target)}
     for pkg in crates.values():
         name = pkg["name"] + "-" + pkg["version"]

@@ -64,5 +64,6 @@
   "user",
   "version",
   "videoInfo",
-  "videoQualities"
+  "videoQualities",
+  "videoUpscale"
 ]

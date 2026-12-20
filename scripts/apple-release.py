@@ -12,11 +12,12 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLE = ROOT / "apps/apple"
+ANIME4K_LICENSE = ROOT / "crates/anibel-core/src/application/anime4k/License-Anime4K.txt"
 PINS = Path(__file__).with_name("apple-sources.json")
 PACKAGES = {
     "ios": ("ios-unsigned.ipa",),
     "tvos": ("tvos-unsigned.ipa",),
-    "macos": ("macOS-universal.dmg", "macOS-universal.zip"),
+    "macos": ("macOS-arm64.dmg", "macOS-arm64.zip", "macOS-x86_64.dmg", "macOS-x86_64.zip"),
 }
 
 
@@ -56,7 +57,7 @@ def collect_builds(artifacts, output, version, build):
                     raise ValueError(f"Invalid package or checksum for {name}")
                 shutil.copyfile(package, output / name)
             licenses = folder / "Notices"
-            for required in (ROOT / "LICENSE", ROOT / "Cargo.lock", *(APPLE / "Sources/Notices").glob("*.txt")):
+            for required in (ROOT / "LICENSE", ROOT / "Cargo.lock", ANIME4K_LICENSE, *(APPLE / "Sources/Notices").glob("*.txt")):
                 if (licenses / required.name).read_bytes() != required.read_bytes():
                     raise ValueError(f"Inconsistent {platform} notice {required.name}")
             if not any(path.is_file() for path in (licenses / "cargo").rglob("*")):

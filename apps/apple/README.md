@@ -28,6 +28,18 @@ Downloads, profile editing, other web players, a native book reader, Picture
 in Picture and an automatic updater are still pending. Apple TV streams video and stores temporary data
 in Caches. The OS can remove local history.
 
+### Sharpen soft video
+
+In build 6 and later, choose **Anime4K 2×** from the quality menu on Mac and
+iPhone, or the sparkles menu on Apple TV. The switch starts off for each
+player. Choose the best source resolution first. The filter doubles the
+decoded frame dimensions locally. It can sharpen line art, use more battery
+and accentuate compression artifacts.
+
+The Metal path supports SDR video up to 1920 × 1080. It draws below styled
+ASS subtitles. Selecting an embedded caption track or AirPlay returns to
+native video. Web previews use their own player.
+
 ### Use the Mac app
 
 Select a catalog or collection in the sidebar. Use the toolbar to search,
@@ -251,7 +263,7 @@ It will not replace an existing release.
 |---|---|---|
 | `Anibel.Net-ios` | Unsigned iPhone and iPad IPA | Sign for the destination device |
 | `Anibel.Net-tvos` | Unsigned Apple TV IPA with Top Shelf | Sign the extension first, then the app |
-| `Anibel.Net-macos` | Universal DMG and ZIP | Copy the app to Applications |
+| `Anibel.Net-macos` | DMG and ZIP for each of arm64 and x86_64 | Choose your Mac processor and copy the app to Applications |
 
 Sign in to GitHub, open a [successful run](https://github.com/anibel-net/anibel-clients/actions/workflows/apple.yml)
 and select an artifact. Extract the outer ZIP. In the folder containing
@@ -265,8 +277,10 @@ bash scripts/apple.sh package ios
 bash scripts/apple.sh package tvos
 ```
 
-Mac packaging builds a universal app and creates a DMG and ZIP. It uses an ad hoc
-signature, with no Developer ID or notarization. Gatekeeper can require an
+Mac packaging compiles both architectures and exports a separate DMG and ZIP
+for Apple silicon (`arm64`) and Intel (`x86_64`). It verifies each package
+contains only its target architecture and checks the ad hoc signature.
+These builds have no Developer ID or notarization. Gatekeeper can require an
 explicit Open Anyway action on a downloaded app. Device packages are separate
 unsigned IPAs. Packaging removes profiles and signatures from the app and any
 embedded extension in the staging copy. Sign each bundle with a matching

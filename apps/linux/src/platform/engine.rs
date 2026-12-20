@@ -150,11 +150,14 @@ fn properties(mpv: &Mpv) -> Map<String, Value> {
         "aid",
         "sid",
         "vid",
+        "dwidth",
+        "dheight",
         "audio-params/samplerate",
         "cache-buffering-state",
     ] {
         read!(key, i64);
     }
+    read!("video-params/gamma", String);
     #[cfg(test)]
     {
         read!("current-ao", String);

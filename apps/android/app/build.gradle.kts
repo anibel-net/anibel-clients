@@ -37,6 +37,7 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     sourceSets.getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("playback-fixtures").get().asFile)
     sourceSets.getByName("androidTest").assets.directories.add(layout.buildDirectory.dir("update-fixtures").get().asFile.path)
+    sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../../crates/anibel-core/tests/fixtures").path)
     sourceSets.getByName("test").resources.srcDir(rootProject.file("../../crates/anibel-core/tests/fixtures"))
     sourceSets.getByName("main").jniLibs.directories.add(layout.buildDirectory.dir("rustJniLibs").get().asFile.path)
     sourceSets.getByName("main").assets.directories.add(layout.buildDirectory.dir("noticeAssets").get().asFile.path)
@@ -45,6 +46,7 @@ android {
 val copyNotices = tasks.register<Copy>("copyNotices") {
     from(rootProject.file("../../LICENSE")) { rename { "LICENSE.txt" } }
     from(rootProject.file("THIRD-PARTY-NOTICES.txt"))
+    from(rootProject.file("../../crates/anibel-core/src/application/anime4k/License-Anime4K.txt"))
     into(layout.buildDirectory.dir("noticeAssets"))
 }
 
@@ -82,6 +84,7 @@ dependencies {
     implementation("io.github.peerless2012:ass-kt:0.5.1")
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.hls)
     implementation(libs.androidx.media3.dash)

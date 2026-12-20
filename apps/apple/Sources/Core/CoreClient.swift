@@ -38,7 +38,7 @@ enum CoreCommand: String, CaseIterable, Sendable {
     case playbackOpen, playbackReport, profile, profileHub, random, readerOpen, recommendations
     case removeFavorite, removeHistoryRecord, removeMark, resolveEpisode, schedule, search, searchHistory
     case selectTracks, session, setFavorite, setMark, setRating, setToken, setWatched, slider
-    case statistics, status, trends, updateProfile, updates, updatesPage, user, version, videoInfo, videoQualities
+    case statistics, status, trends, updateProfile, updates, updatesPage, user, version, videoInfo, videoQualities, videoUpscale
 }
 
 struct CoreFailure: Error, Decodable, Sendable, LocalizedError {

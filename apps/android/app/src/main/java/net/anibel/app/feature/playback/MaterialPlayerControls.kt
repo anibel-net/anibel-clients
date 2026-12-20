@@ -16,6 +16,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -30,7 +32,8 @@ private enum class PlayerMenu { Settings, Quality, Audio, Subtitles, Speed }
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun MaterialPlayerControls(player: Player, fillScreen: Boolean, onToggleFill: () -> Unit, onPip: (() -> Unit)?, onBack: () -> Unit, hide: () -> Unit, hold: (Boolean) -> Unit) {
+internal fun MaterialPlayerControls(player: Player, upscale: AndroidPlaybackSession.Upscale, toggleUpscale: () -> Unit,
+    fillScreen: Boolean, onToggleFill: () -> Unit, onPip: (() -> Unit)?, onBack: () -> Unit, hide: () -> Unit, hold: (Boolean) -> Unit) {
     var menu by remember { mutableStateOf<PlayerMenu?>(null) }
     var scrub by remember { mutableStateOf<Float?>(null) }
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
@@ -78,6 +81,12 @@ internal fun MaterialPlayerControls(player: Player, fillScreen: Boolean, onToggl
                         }
                         DropdownMenu(menu == PlayerMenu.Settings, { menu = null }) {
                             DropdownMenuItem(text = { Text(ui(R.string.player_quality)) }, onClick = { menu = PlayerMenu.Quality })
+                            DropdownMenuItem(text = { Text(ui(upscale.label)) }, enabled = upscale.canToggle,
+                                modifier = Modifier.testTag("player_upscale").semantics {
+                                    toggleableState = ToggleableState(upscale == AndroidPlaybackSession.Upscale.On)
+                                },
+                                trailingIcon = { Checkbox(checked = upscale == AndroidPlaybackSession.Upscale.On, onCheckedChange = null) },
+                                onClick = { menu = null; toggleUpscale() })
                             DropdownMenuItem(text = { Text(ui(R.string.player_audio)) }, onClick = { menu = PlayerMenu.Audio })
                             DropdownMenuItem(text = { Text(ui(R.string.player_speed)) }, onClick = { menu = PlayerMenu.Speed })
                         }

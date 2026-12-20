@@ -6,18 +6,21 @@ struct PlaybackMenus: View {
     let session: PlayerSession
 
     var body: some View {
-        if !session.qualities.isEmpty {
-            Menu {
-                if session.usesAirPlay { Text("AirPlay выбірае якасць аўтаматычна.") }
+        Menu {
+            if session.usesAirPlay { Text("AirPlay выбірае якасць аўтаматычна.") }
+            if !session.qualities.isEmpty {
                 Picker("Якасць", selection: Binding(get: { session.quality }, set: session.selectQuality)) {
                     ForEach(session.qualities, id: \.self) { quality in
                         Text(quality.label).tag(quality).disabled(session.usesAirPlay && quality != .automatic)
                     }
                 }
-            } label: {
-                label("Якасць", symbol: "gearshape")
-            }.accessibilityIdentifier("player-quality")
-        }
+                Divider()
+            }
+            Toggle(session.upscaleLabel, isOn: Binding(get: { session.upscaleEnabled }, set: session.setUpscale))
+                .disabled(!session.canUpscale)
+        } label: {
+            label("Якасць", symbol: session.upscaleEnabled ? "sparkles" : "gearshape")
+        }.accessibilityIdentifier("player-quality")
         if session.subtitleOptions.count > 1 {
             Menu {
                 if session.player.isExternalPlaybackActive, !session.opened.subtitlePaths.isEmpty {

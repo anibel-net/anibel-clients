@@ -43,6 +43,8 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
     val composition = rememberCompositionContext()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val session = remember(core, isTv) { AndroidPlaybackSession(core, context.applicationContext, isTv) }
+    val scope = rememberCoroutineScope()
+    val toggleUpscale: () -> Unit = { scope.launch { session.toggleUpscale() } }
     var revision by remember { mutableIntStateOf(0) }
     val assHandler = session.assHandler
     val player = session.player
@@ -73,19 +75,26 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
                     .inflate(R.layout.phone_player, null) as PlayerView).apply {
                 id = R.id.native_player
                 subtitleView?.let { subtitle -> assHandler?.let { subtitle.withAssSupport(it) } }
-                if (isTv && onBack != null) findViewById<android.view.ViewGroup>(androidx.media3.ui.R.id.exo_basic_controls)?.let { controls ->
-                    val back = android.widget.ImageButton(context).apply {
-                        id = R.id.player_back
-                        setImageResource(R.drawable.ic_back)
-                        imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-                        contentDescription = ui(R.string.back)
-                        val value = android.util.TypedValue()
-                        context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, value, true)
-                        setBackgroundResource(value.resourceId)
-                        setOnClickListener { onBack() }
+                if (isTv) findViewById<android.view.ViewGroup>(androidx.media3.ui.R.id.exo_basic_controls)?.let { controls ->
+                    if (onBack != null) {
+                        val back = android.widget.ImageButton(context).apply {
+                            id = R.id.player_back
+                            setImageResource(R.drawable.ic_back)
+                            imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+                            contentDescription = ui(R.string.back)
+                            val value = android.util.TypedValue()
+                            context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, value, true)
+                            setBackgroundResource(value.resourceId)
+                            setOnClickListener { onBack() }
+                        }
+                        val size = (48 * resources.displayMetrics.density).toInt()
+                        controls.addView(back, 0, android.view.ViewGroup.LayoutParams(size, size))
                     }
-                    val size = (48 * resources.displayMetrics.density).toInt()
-                    controls.addView(back, 0, android.view.ViewGroup.LayoutParams(size, size))
+                    controls.addView(android.widget.CheckBox(context).apply {
+                        id = R.id.player_upscale
+                        setTextColor(android.graphics.Color.WHITE)
+                        setOnClickListener { toggleUpscale() }
+                    }, 0)
                 }
                 if (!isTv) {
                     setControllerAnimationEnabled(false)
@@ -102,7 +111,7 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
                                 it.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
                             }?.let { PhonePictureInPicture(it, playerView, engine) }
                             SystemTheme {
-                                MaterialPlayerControls(engine, fillScreen = fillScreen, onToggleFill = {
+                                MaterialPlayerControls(engine, session.upscale, toggleUpscale, fillScreen = fillScreen, onToggleFill = {
                                     (playerView as PhonePlayerView).setVideoFill(!fillScreen)
                                 }, onPip = pip, onBack = { onBack?.invoke() },
                                     hide = { playerView.hideController() },
@@ -112,7 +121,14 @@ internal fun PlayerScreen(args: JSONObject, isTv: Boolean, onBack: (() -> Unit)?
                     }
                 }
                 this.player = engine; keepScreenOn = true; setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS); setShowSubtitleButton(true); requestFocus()
-            } }, update = { it.player = engine },
+            } }, update = {
+                it.player = engine
+                if (isTv) it.findViewById<android.widget.CheckBox>(R.id.player_upscale)?.apply {
+                    text = ui(session.upscale.label)
+                    isChecked = session.upscale == AndroidPlaybackSession.Upscale.On
+                    isEnabled = session.upscale.canToggle
+                }
+            },
                 modifier = Modifier.fillMaxSize().testTag(if (playbackState == Player.STATE_READY && rendered) "player_ready" else "player_loading"),
                 onRelease = { it.findViewById<androidx.compose.ui.platform.ComposeView>(R.id.material_player_controls)?.disposeComposition(); it.player = null })
         }

@@ -9,6 +9,7 @@ public sealed class PlayerSurfaces
     {
         get; init;
     }
+    public required Image EnhancedVideo { get; init; }
     public required Image SubtitleOverlay { get; init; }
     public required Panel EmbedHost
     {
@@ -97,7 +98,7 @@ public sealed class PlayerController(ICoreClient core) : IDisposable
             engine = new WebView2Engine(surfaces.EmbedHost);
         else
         {
-            engine = new WindowsMediaEngine(core, surfaces.VideoPanel, surfaces.SubtitleOverlay,
+            engine = new WindowsMediaEngine(core, surfaces.VideoPanel, surfaces.EnhancedVideo, surfaces.SubtitleOverlay,
                 opened.ConfigDirectory, opened.PreferDub);
         }
         _engine = engine;

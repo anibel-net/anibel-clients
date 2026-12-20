@@ -16,7 +16,7 @@ struct MacPlayerView: View {
         GeometryReader { geometry in
             ZStack {
                 Color.black
-                MacVideoSurface(player: session.player)
+                MacVideoSurface(session: session)
                     .allowsHitTesting(false)
                 if let frame = session.subtitleImage {
                     Image(decorative: frame, scale: 1)
@@ -80,18 +80,19 @@ struct MacPlayerView: View {
 }
 
 private struct MacVideoSurface: NSViewRepresentable {
-    let player: AVPlayer
+    let session: PlayerSession
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .none
         view.videoGravity = .resizeAspect
-        view.player = player
+        view.player = session.player
         return view
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== player { view.player = player }
+        if view.player !== session.player { view.player = session.player }
+        if let overlay = view.contentOverlayView { session.enhancedVideo?.attach(to: overlay) }
     }
 }
 
@@ -196,17 +197,23 @@ private struct MacTransport: View {
                     .frame(width: 28, height: 32)
             }.fixedSize().help("Субцітры").accessibilityLabel("Субцітры").accessibilityIdentifier("player-subtitles")
         }
-        if !session.qualities.isEmpty {
-            Menu {
+        Menu {
+            if !session.qualities.isEmpty {
                 Picker("Якасць", selection: Binding(get: { session.quality }, set: session.selectQuality)) {
                     ForEach(session.qualities, id: \.self) { choice in Text(choice.label).tag(choice) }
                 }.pickerStyle(.inline)
-            } label: {
+                Divider()
+            }
+            Toggle(session.upscaleLabel, isOn: Binding(get: { session.upscaleEnabled }, set: session.setUpscale))
+                .disabled(!session.canUpscale)
+        } label: {
+            HStack(spacing: 4) {
+                if session.upscaleEnabled { Image(systemName: "sparkles") }
                 Text(session.quality == .automatic ? "Аўта" : session.quality.label)
-                    .font(.callout.bold()).padding(.horizontal, 7).padding(.vertical, 4)
-                    .background(.white.opacity(0.15), in: .rect(cornerRadius: 6))
-            }.fixedSize().help("Якасць").accessibilityIdentifier("player-quality")
-        }
+            }
+            .font(.callout.bold()).padding(.horizontal, 7).padding(.vertical, 4)
+            .background(.white.opacity(0.15), in: .rect(cornerRadius: 6))
+        }.fixedSize().help("Якасць").accessibilityIdentifier("player-quality")
     }
 
     private func control(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {

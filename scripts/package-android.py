@@ -137,6 +137,7 @@ def main():
     metadata = {"versionName": version, "versionCode": code, "apk": APK_NAME, "size": apk.stat().st_size, "sha256": digest}
     (output / METADATA_NAME).write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     (output / f"{APK_NAME}.sha256").write_text(f"{digest}  {APK_NAME}\n", encoding="ascii")
+    shutil.copyfile(ROOT / "crates/anibel-core/src/application/anime4k/License-Anime4K.txt", output / "License-Anime4K.txt")
     shutil.copyfile(ROOT / "LICENSE", output / "LICENSE.txt")
     shutil.copyfile(ROOT / "apps/android/THIRD-PARTY-NOTICES.txt", output / "THIRD-PARTY-NOTICES.txt")
     print(f"Signed and verified Android {version} (versionCode {code}). Output: {output}")

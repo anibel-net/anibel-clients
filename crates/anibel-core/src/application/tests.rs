@@ -6,6 +6,52 @@ fn app(server: &MockServer) -> Arc<Application> {
     Arc::new(Application::new(&server.url("/graphql"), &server.base_url(), None).unwrap())
 }
 
+#[tokio::test]
+async fn upscale_is_local_and_only_emits_the_bundled_filter() {
+    let server = MockServer::start();
+    let network = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let app = app(&server);
+    for renderer in ["metal", "gl", "gles", "direct2d"] {
+        let args = json!({"renderer":renderer});
+        let result = app
+            .call("videoUpscale", &args, CacheMode::Default)
+            .await
+            .unwrap();
+        assert_eq!(result["maxWidth"], 1920);
+        assert_eq!(result["maxHeight"], 1080);
+        assert_eq!(
+            result["vertex"].is_string(),
+            matches!(renderer, "gl" | "gles")
+        );
+        let passes = result["passes"].as_array().unwrap();
+        assert_eq!(passes.len(), 5);
+        for (index, pass) in passes[..4].iter().enumerate() {
+            let shader = pass.as_str().unwrap();
+            assert_eq!(shader.matches("V v = TAP(").count(), 9);
+            assert_eq!(
+                shader.matches("sum +=").count(),
+                if index == 0 { 27 } else { 72 }
+            );
+            assert!(!shader.contains("FILTER"));
+        }
+        assert!(passes[4].as_str().unwrap().contains("channel"));
+    }
+    for args in [
+        json!({}),
+        json!({"renderer":"remote"}),
+        json!({"renderer":1}),
+    ] {
+        assert!(matches!(
+            app.call("videoUpscale", &args, CacheMode::Default).await,
+            Err(AnibelError::BadArgs(_))
+        ));
+    }
+    network.assert_hits(0);
+}
+
 #[test]
 fn quality_choices_use_real_video_tracks_and_reject_stale_selection() {
     let args = json!({"tracks":[

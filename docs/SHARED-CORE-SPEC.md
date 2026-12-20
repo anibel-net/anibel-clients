@@ -138,6 +138,7 @@ Fields use camelCase. The source files contain the full DTO definitions.
 | `profile` | optional username; current account by default | Public profile and core-derived `isOwn` |
 | `updateProfile` | optional displayName, bio, avatar, wallpaper, avatarPath, wallpaperPath | Saved profile; identity comes from the active session |
 | `setRating` | mediaId, mediaType, integer rating from 1 to 10 | Confirmed rating; requires an active session |
+| `videoUpscale` | `renderer` is `metal`, `gl`, `gles` or `direct2d` | Local `{maxWidth,maxHeight,vertex,passes}` shader plan for Anime4K CNN 2x S |
 | `videoQualities` | native video track facts; optional selected track ID in `select` | Sorted quality choices and validated `video` ID |
 | `personalList` | kind: favorites/inprogress/done/planned/dropped | Media cards, with paging and mark grouping handled in Rust |
 | `setFavorite` | mediaId, mediaType, selected | `{selected}` |
@@ -275,6 +276,23 @@ Quality replacement preserves position, pause, audio and subtitles. One engine
 and the same controls serve the main player and PiP. Android uses Media3 and libass.
 Apple uses AVPlayer with libass for local subtitles. iOS also exposes AirPlay
 for video and audio. The native tvOS app draws styled subtitles on the TV.
+
+Video enhancement starts off and lasts for one player session. On enable,
+request `videoUpscale` once. Rust owns the model, kernel layout, orientation,
+limits and shader sources. No video frame crosses the ABI. Hosts own graphics
+resources and clocks. The input is SDR RGB, at most 1920 by 1080 pixels. The
+first four passes alternate two signed RGBA16F surfaces at input resolution.
+The fifth adds the residual to the bilinear input at twice each dimension.
+Only GL and GLES include a vertex program. GLES uses bottom-first input rows.
+Use native playback if the device cannot run the filter. Enhancement does
+not change the chosen quality, downloads or history.
+
+The [model](https://github.com/sb2702/websr/blob/v0.1.0/weights/anime4k/cnn-2x-s-an.json)
+is bundled with its [notice](../crates/anibel-core/src/application/anime4k/License-Anime4K.txt).
+The [pixel fixture](../crates/anibel-core/tests/fixtures/anime4k.json)
+has 3 by 2 input pixels and 6 by 4 expected pixels in row-major RGB order,
+top row first. The reference uses edge clamping and bilinear sampling. Half
+precision and GPU interpolation allow up to two levels of error per channel.
 
 Core playback selects a valid local episode before resolving an online source.
 An explicit download ID must identify a complete playable download. Rust prepares

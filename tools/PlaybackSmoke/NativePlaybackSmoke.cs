@@ -83,10 +83,12 @@ internal sealed partial class NativePlaybackSmoke(Application application, strin
         var grid = new Grid();
         var video = new MediaPlayerElement { AreTransportControlsEnabled = false };
         var overlay = new Image { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var enhanced = new Image();
         grid.Children.Add(video);
+        grid.Children.Add(enhanced);
         grid.Children.Add(overlay);
         _window.Content = grid;
-        grid.Loaded += async (_, _) => await RunAsync(video, overlay);
+        grid.Loaded += async (_, _) => await RunAsync(video, enhanced, overlay);
         _window.Activate();
     }
 
@@ -113,7 +115,30 @@ internal sealed partial class NativePlaybackSmoke(Application application, strin
         Check(condition(), message);
     }
 
-    private async Task RunAsync(MediaPlayerElement video, Image overlay)
+    private static async Task CheckFilterAsync(ICoreClient core)
+    {
+        using var file = typeof(NativePlaybackSmoke).Assembly.GetManifestResourceStream("anime4k.json")!;
+        var pixels = JsonSerializer.Deserialize<Dictionary<string, int[][]>>(file)!;
+        using var filter = await Anime4K.LoadAsync(core, CancellationToken.None);
+        var input = filter.Prepare(3, 2);
+        input.SetPixelBytes(pixels["input"].SelectMany(p => new byte[] { (byte)p[2], (byte)p[1], (byte)p[0], 255 }).ToArray());
+        using var target = new Microsoft.Graphics.Canvas.CanvasRenderTarget(input.Device, 6, 4, 96);
+        using (var drawing = target.CreateDrawingSession()) filter.Draw(drawing);
+        var result = target.GetPixelBytes();
+        var expected = pixels["expected"];
+        Check(result.Length == expected.Length * 4 && expected.Length == 24, "Anime4K output dimensions");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Check(result[i * 4 + 3] == 255, $"Anime4K alpha {i}");
+            for (int c = 0; c < 3; c++)
+            {
+                var sample = result[i * 4 + 2 - c];
+                Check(Math.Abs(sample - expected[i][c]) <= 2, $"Anime4K pixel {i}, channel {c}: {sample} vs {expected[i][c]}");
+            }
+        }
+    }
+
+    private async Task RunAsync(MediaPlayerElement video, Image enhanced, Image overlay)
     {
         long handle = -1;
         try
@@ -168,6 +193,8 @@ internal sealed partial class NativePlaybackSmoke(Application application, strin
             handle = AnibelCoreNative.anibel_core_init(JsonSerializer.Serialize(new { dataDir = Path.Combine(directory, "core") }));
             Check(handle >= 0, "Test core init failed");
             ((SelectionProxy)(object)core).Handle = handle;
+            await CheckFilterAsync(core);
+            _results.Add("PASS Anime4K reference pixels");
             foreach (var source in sources)
             {
 
@@ -188,7 +215,7 @@ internal sealed partial class NativePlaybackSmoke(Application application, strin
                     config = opened.ConfigDirectory;
                 }
                 File.AppendAllText(Path.Combine(directory, "progress.txt"), "Opening source\n");
-                using var engine = new WindowsMediaEngine(core, video, overlay, config, preferDub);
+                using var engine = new WindowsMediaEngine(core, video, enhanced, overlay, config, preferDub);
                 var seekAcknowledgements = 0;
                 var audioSeekAcknowledgements = 0;
                 video.MediaPlayer.PlaybackSession.SeekCompleted += (_, _) => Interlocked.Increment(ref seekAcknowledgements);
@@ -220,6 +247,20 @@ internal sealed partial class NativePlaybackSmoke(Application application, strin
                     throw;
                 }
                 Check(failure is null, failure ?? "");
+                if (Path.GetFileName(source) == "input.mp4")
+                {
+                    Check(!engine.IsUpscaled && enhanced.Source is null, "Anime4K must start off");
+                    var beforeEnhancement = engine.Position;
+                    await engine.SetUpscaleAsync(true);
+                    await WaitUntilAsync(() => enhanced.Source is not null || !engine.IsUpscaled, "No enhanced frame", 40);
+                    Check(engine.IsUpscaled && enhanced.Source is not null, "Anime4K failed during native playback");
+                    Check(video.MediaPlayer.IsVideoFrameServerEnabled && engine.Position >= beforeEnhancement, "Enhancement changed the clock");
+                    await engine.SetUpscaleAsync(false);
+                    Check(!engine.IsUpscaled && enhanced.Source is null && !video.MediaPlayer.IsVideoFrameServerEnabled, "Failed to restore video");
+                    var restored = engine.Position;
+                    await WaitUntilAsync(() => engine.Position > restored + .1, "Normal playback did not resume");
+                    _results.Add("PASS Anime4K on/off during MP4 playback");
+                }
                 if (source.Contains("high10", StringComparison.OrdinalIgnoreCase))
                     Check(engine.IsSoftwareDecoding, "10-bit H.264 did not use the software decoder");
                 _results.Add(engine.IsSoftwareDecoding ? "DECODER software" : "DECODER Windows");

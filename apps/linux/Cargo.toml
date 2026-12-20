@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = []
-linux-ui = ["dep:gtk", "dep:adw", "dep:mpv", "dep:mpv-sys", "dep:async-channel", "dep:keyring", "dep:glib-build-tools", "dep:pkg-config", "dep:reqwest"]
+linux-ui = ["dep:gtk", "dep:glow", "dep:libloading", "dep:adw", "dep:mpv", "dep:mpv-sys", "dep:async-channel", "dep:keyring", "dep:glib-build-tools", "dep:pkg-config", "dep:reqwest"]
 
 [[bin]]
 name = "anibel-linux"
@@ -21,6 +21,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+glow = { version = "0.16", optional = true }
+libloading = { version = "0.8", optional = true }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"], optional = true }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"], optional = true }
 mpv = { package = "libmpv2", version = "6", optional = true }

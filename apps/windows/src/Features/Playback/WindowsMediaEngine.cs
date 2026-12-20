@@ -12,7 +12,7 @@ using Windows.Storage;
 namespace Anibel.App.Playback;
 
 /// <summary>Windows codecs and adaptive streaming, with a libass subtitle overlay.</summary>
-public sealed class WindowsMediaEngine : IPlayerEngine, IPlaybackControls
+public sealed partial class WindowsMediaEngine : IPlayerEngine, IPlaybackControls
 {
     private static readonly System.Net.Http.HttpClient ManifestClient = new()
     { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
@@ -51,10 +51,11 @@ public sealed class WindowsMediaEngine : IPlayerEngine, IPlaybackControls
     private Task _loadTask = Task.CompletedTask;
     private readonly HashSet<Task> _qualityTasks = [];
 
-    public WindowsMediaEngine(ICoreClient core, MediaPlayerElement surface, Image overlay, string configDirectory, bool preferDub)
+    public WindowsMediaEngine(ICoreClient core, MediaPlayerElement surface, Image enhancedVideo, Image overlay, string configDirectory, bool preferDub)
     {
         _core = core;
         _surface = surface;
+        _enhancedVideo = enhancedVideo;
         _subtitles = new SubtitlePresentation(overlay);
         _configDirectory = configDirectory;
         _preferDub = preferDub;
@@ -498,6 +499,7 @@ public sealed class WindowsMediaEngine : IPlayerEngine, IPlaybackControls
                 _item.TimedMetadataTracks.SetPresentationMode(i, id == _subtitles.Tracks.Count + i + 1
                     ? TimedMetadataTrackPresentationMode.PlatformPresented : TimedMetadataTrackPresentationMode.Disabled);
         _subtitle = id;
+        if (id > _subtitles.Tracks.Count) DisableUpscale();
     }
     public void TogglePause()
     {
@@ -686,6 +688,7 @@ public sealed class WindowsMediaEngine : IPlayerEngine, IPlaybackControls
         _timeline.Pause();
         _timeline.Ended -= OnEnded;
         _timeline.PositionChanged -= OnTimelinePositionChanged;
+        DisableUpscale();
         _surface.SetMediaPlayer(null);
         _player.MediaFailed -= OnMediaFailed;
         StopObservingBuffering(_player.PlaybackSession);
@@ -704,6 +707,7 @@ public sealed class WindowsMediaEngine : IPlayerEngine, IPlaybackControls
         try { await _loadTask; } catch { /* Load failures have already been reported. */ }
         try { await Task.WhenAll(_qualityTasks.ToArray()); } catch { /* Cancelled during close. */ }
         try { await _recoveryTask; } catch { /* Recovery failure was reported. */ }
+        await _prepareUpscale;
         _subtitles.Dispose();
         _lifetime.Dispose();
     }

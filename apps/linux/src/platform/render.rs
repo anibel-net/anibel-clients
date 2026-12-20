@@ -85,8 +85,10 @@ impl Renderer {
         )
     }
 
-    pub(super) fn render(&self, width: i32, height: i32) -> Option<gdk::MemoryTexture> {
-        let (width, height) = Self::size(width, height);
+    pub(super) fn pixels(&self, width: i32, height: i32) -> Option<Vec<u8>> {
+        if Self::size(width, height) != (width, height) {
+            return None;
+        }
         let mut size = [width, height];
         let mut stride = (width as usize).checked_mul(4)?;
         let mut pixels = vec![0u8; stride.checked_mul(height as usize)?];
@@ -123,6 +125,13 @@ impl Renderer {
         if status < 0 {
             return None;
         }
+        Some(pixels)
+    }
+
+    pub(super) fn render(&self, width: i32, height: i32) -> Option<gdk::MemoryTexture> {
+        let (width, height) = Self::size(width, height);
+        let mut pixels = self.pixels(width, height)?;
+        let stride = width as usize * 4;
         // rgb0's fourth byte is padding; GTK's RGBA surface needs opaque alpha.
         for pixel in pixels.chunks_exact_mut(4) {
             pixel[3] = 255;

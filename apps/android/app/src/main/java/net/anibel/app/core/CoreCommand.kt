@@ -67,5 +67,6 @@ internal enum class CoreCommand(val wire: String) {
     User("user"),
     Version("version"),
     VideoInfo("videoInfo"),
-    VideoQualities("videoQualities");
+    VideoQualities("videoQualities"),
+    VideoUpscale("videoUpscale");
 }

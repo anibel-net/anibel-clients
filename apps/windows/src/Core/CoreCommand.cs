@@ -68,6 +68,7 @@ public enum CoreCommand
     Version,
     VideoInfo,
     VideoQualities,
+    VideoUpscale,
 }
 
 public static class CoreCommands
